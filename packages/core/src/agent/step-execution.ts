@@ -38,7 +38,11 @@ export function createStepExecution(runtime: AgentContext, options: StepExecutio
       actionsUsed: () => accounting.metrics.actionSteps,
       remainingMs: () => accounting.remainingMs(),
       recordModelCall: (usage) => accounting.recordModelCall(usage),
-      runTool: (call, body) => dispatcher.runTool(call, body),
+      runTool: async (call, body) => {
+        const output = await dispatcher.runTool(call, body);
+        feed.noteToolOutput(output);
+        return output;
+      },
     },
     observe: (observeOptions) => feed.observe(observeOptions),
     read: (target, readOptions) => feed.read(target, readOptions),

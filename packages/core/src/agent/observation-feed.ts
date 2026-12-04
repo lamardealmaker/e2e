@@ -55,6 +55,20 @@ const MAX_RECENT_OBSERVATIONS = 8;
  */
 const MAX_SHOWN_TEXTS = 4_096;
 
+/** How deep a tool result is walked for its strings. */
+const MAX_TOOL_OUTPUT_DEPTH = 8;
+
+/** The strings and numbers a tool result holds, as text. */
+function* leafTexts(value: unknown, depth: number): Generator<string> {
+  if (typeof value === 'string') {
+    if (value !== '') yield value;
+  } else if (typeof value === 'number' && Number.isFinite(value)) {
+    yield String(value);
+  } else if (typeof value === 'object' && value !== null && depth < MAX_TOOL_OUTPUT_DEPTH) {
+    for (const entry of Object.values(value)) yield* leafTexts(entry, depth + 1);
+  }
+}
+
 /** A target resolved to a node of the observation it was found in. */
 export interface Resolved {
   readonly node: RedactedNode;
@@ -447,6 +461,20 @@ export class ObservationFeed {
         if (text !== undefined && text !== '') this.shown.add(text);
       }
     }
+    this.trimShown();
+  }
+
+  /**
+   * Remembers what a project tool returned as shown text: a value the model
+   * read off a tool result is this run's data as much as one read off a
+   * node, so typing it must not replay.
+   */
+  noteToolOutput(output: unknown): void {
+    for (const text of leafTexts(output, 0)) this.shown.add(text);
+    this.trimShown();
+  }
+
+  private trimShown(): void {
     for (const oldest of this.shown) {
       if (this.shown.size <= MAX_SHOWN_TEXTS) break;
       this.shown.delete(oldest);

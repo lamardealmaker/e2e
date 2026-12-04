@@ -2,6 +2,9 @@
  * Whether a value the executor typed was derived at run time, and by which
  * rule, so the trace must not replay it.
  *
+ * What a project tool returned counts as shown text, as a node's does
+ * (`ObservationFeed.noteToolOutput`).
+ *
  * A value the instruction or the params spell out — "Nimbus Paper Co", 4.25,
  * a param's string — is the step's literal input and replays verbatim. A
  * value the step read off the screen (a code, a reference the app minted),

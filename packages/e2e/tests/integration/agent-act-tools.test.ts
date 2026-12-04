@@ -3,9 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
-import { installFakeLoopModel, loopCalls } from '../helpers/fake-loop-model.ts';
+import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { resultByTitle, runProject } from '../helpers/run-project.ts';
+import { createProject, resultByTitle, runExisting, runProject } from '../helpers/run-project.ts';
 
 const TOOLS_SOURCE = `
   import { defineTool } from 'e2e/agent';
@@ -45,6 +45,33 @@ describe('agent.act tools', () => {
       expect(last).not.toContain('skipped');
     } finally { project.cleanup(); }
   });
+
+  it('never replays a value a tool returned: the next run types its own', async () => {
+    const model = installFakeLoopModel(({ prompt, toolResults }) => {
+      const ticket = /TICKET-[A-Z0-9]+/u.exec(toolResults.join(' '))?.[0];
+      if (ticket === undefined) return [{ toolName: 'next_ticket', input: {} }];
+      if (toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(prompt, /textbox "Focus target"/), value: ticket } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'typed the ticket' } }];
+    });
+    const project = createProject({ 'tests/ticket.e2e.ts': `
+      import { test, expect } from 'e2e';
+      ${TOOLS_SOURCE}
+      test('types the ticket a tool issued', async ({ app, agent, screen }) => {
+        await app.open();
+        const ticket = 'TICKET-' + Math.random().toString(36).slice(2, 10).toUpperCase();
+        await agent.act('type the next ticket into the focus target field', { tools: { next_ticket: text(ticket) } });
+        await expect(screen.getByLabel('Focus target')).toHaveValue(ticket);
+      });
+    ` });
+    const options = { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'read-write' as const, agents: { default: { model } } } };
+    try {
+      expect((await runExisting(project, options)).exitCode).toBe(0);
+      const second = await runExisting(project, options);
+      expect(second.exitCode).toBe(0);
+      const step = resultByTitle(second, 'types the ticket a tool issued').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
+      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap' });
+    } finally { project.cleanup(); }
+  }, 120_000);
 
   it('refuses a tool defineTool did not make, and an executor that takes none', async () => {
     const own: StepExecutor = { name: 'own-tools', runStep: async () => ({ status: 'passed', summary: 'done' }) };

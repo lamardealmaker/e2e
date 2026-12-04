@@ -72,6 +72,7 @@ const { summary, cache } = await agent.act('Sign in', {
 | `maxSteps` | `number` | `agents.<name>.maxSteps`, 25 |
 | `maxModelCalls` | `number` | `agents.<name>.maxModelCalls`, 25 |
 | `agent` | `string` | the test's agent |
+| [`tools`](/tools#pass-a-tool-to-one-call) | tools from `defineTool`, by name | none |
 | `onAction` | [`ActionHook`](#types) | none |
 | `onBeforeAction` | [`BeforeActionHook`](#types) | none |
 
@@ -155,8 +156,8 @@ The runner's own stops, and the checks on the call itself:
 | `MODEL_OUTPUT_INVALID` | A verdict outside the grammar. |
 | `REPLAY_STALE` | Under a strict cache, the step's recording no longer replays. |
 | `REPLAY_MISSING` | Under a strict cache, the step has no recording that replays whole. |
-| `INVALID_ARGUMENT` | A malformed instruction, oversized `params`, an unknown option, an `onAction` or `onBeforeAction` that is not a function, or a budget above the configured limit. An unknown `agent` name fails before the step opens. |
-| `UNSUPPORTED_CAPABILITY` | `schema` or `vision`, which `act` does not take. |
+| `INVALID_ARGUMENT` | A malformed instruction, oversized `params`, an unknown option, an `onAction` or `onBeforeAction` that is not a function, a `tools` entry not from `defineTool` or under a reserved name, or a budget above the configured limit. An unknown `agent` name fails before the step opens. |
+| `UNSUPPORTED_CAPABILITY` | `schema` or `vision`, which `act` does not take, or `tools` with an executor that does not declare `tools: true`. |
 
 ### agent.assert
 

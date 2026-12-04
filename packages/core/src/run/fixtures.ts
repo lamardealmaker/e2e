@@ -591,6 +591,7 @@ export function lazyBuiltInAgent(config: ResolvedAgentConfig): StepExecutor {
     // delegate it constructs, so both carry the one identity.
     ...BUILT_IN_AGENT,
     vision: true,
+    tools: true,
     async runStep(context) {
       if (executor === undefined) {
         const { createBuiltInAgent } = await import('../agent/default-agent.ts');

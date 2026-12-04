@@ -57,6 +57,23 @@ validation. Always wrap tools with `defineTool`, and don't combine `tools`
 with a custom `executor`.
 </Note>
 
+## Pass a tool to one call
+
+To offer a tool to a single step, pass it in the `tools` of that
+`agent.act` call:
+
+```ts
+await agent.act('seed the cart with SKU {sku}, then check out', {
+  params: { sku: 'SHIRT-BLUE-M' },
+  tools: { seedCart },
+});
+```
+
+The agent gets these tools beside the configured ones for that call only. A
+tool here replaces a configured tool of the same name. A custom executor
+must [declare `tools: true`](/executors#what-the-executor-handles) to take
+them.
+
 ## Declare what a tool does
 
 `defineTool` takes the AI SDK tool and these annotations:

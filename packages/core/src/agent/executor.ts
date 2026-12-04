@@ -57,6 +57,12 @@ export interface ExecutorStep {
    * `'only'` pixels alone; absent when the call passed none.
    */
   readonly vision?: VisionMode;
+  /**
+   * Act only: the tools from `defineTool` the call passed, set only for an
+   * executor that declares `tools: true`. `createProjectTools` runs them
+   * under the step's accounting.
+   */
+  readonly tools?: Readonly<Record<string, AgentTool>>;
 }
 
 /**
@@ -631,6 +637,13 @@ export interface StepExecutor {
    * sees.
    */
   readonly vision?: true;
+  /**
+   * Whether the executor offers the tools of `agent.act(..., { tools })` to
+   * its model: they reach it as `step.tools`. Without this, the option fails
+   * the call with `UNSUPPORTED_CAPABILITY`, since a tool the model never sees
+   * is a step that cannot do what the test asked.
+   */
+  readonly tools?: true;
   runStep(context: StepExecutorContext): Promise<StepVerdict>;
   /**
    * Answers one judgment question on the executor's own model. With it,

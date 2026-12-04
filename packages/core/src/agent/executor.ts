@@ -421,8 +421,9 @@ export interface ExecutorBudgets {
    * a mutating tool reserves an action-budget slot before its body runs and
    * may throw `STEP_BUDGET_EXHAUSTED`; mutations are serialized with grammar
    * actions; every call is recorded as a step event. What the body returns
-   * is kept as what the model read, so a value typed from it is never
-   * replayed from the trace cache: return what you hand the model.
+   * is kept as what the model read, so a new recording does not replay a
+   * value typed from it (`derived.ts` has the rules): return what you hand
+   * the model.
    */
   runTool<T>(call: { name: string; mutates: boolean }, body: () => Promise<T>): Promise<T>;
 }

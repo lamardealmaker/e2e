@@ -74,9 +74,9 @@ tool here replaces a configured tool of the same name. A custom executor
 must [declare `tools: true`](/executors#what-the-executor-handles) to take
 them.
 
-A value the agent types after a tool returned it is never
-[replayed](/cache#limits-and-gaps): that part of the step runs live on
-every run. Pass a value that stays the same between runs in `params`
+A value the agent types after a tool returned it, or failed with it, is
+not [replayed](/cache#limits-and-gaps): that part of the step runs live
+on every run. Pass a value that stays the same between runs in `params`
 instead.
 
 ## Declare what a tool does

@@ -83,7 +83,10 @@ describe('agent.act tools', () => {
     } finally { project.cleanup(); }
   }, 120_000);
 
-  it('never replays a value from a tool an executor added to its own loop', async () => {
+  it.each([
+    ['a value', (ticket: string): string => ticket],
+    ['an error', (ticket: string): string => { throw new Error(`quota reached after ${ticket}`); }],
+  ])('never replays %s from a tool an executor added to its own loop', async (_shape, answer) => {
     let issued = 0;
     const executor = createToolLoopExecutor({
       name: 'with-tickets',
@@ -91,7 +94,7 @@ describe('agent.act tools', () => {
       buildPrompt: (ctx) => ctx.step.instruction,
       tools: (ctx, { guard }) => ({
         ...createGrammarTools(ctx, { guard }),
-        next_ticket: { description: 'Issues a ticket.', inputSchema: z.object({}), execute: async () => `TICKET-${String(Date.now())}${String((issued += 1))}` },
+        next_ticket: { description: 'Issues a ticket.', inputSchema: z.object({}), execute: async () => answer(`TICKET-${String(Date.now())}${String((issued += 1))}`) },
       }),
     });
     const model = installFakeLoopModel(({ toolResults, lastToolResult }) => {
@@ -117,6 +120,36 @@ describe('agent.act tools', () => {
       expect(issued).toBe(2);
       const step = resultByTitle(second, 'types the ticket a loop tool issued').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
       expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', derived: 'tool-output' });
+    } finally { project.cleanup(); }
+  }, 120_000);
+
+  // The loop and budgets.runTool both note a project tool's result: counted once, 600 values stay under the cap.
+  it('still replays a composed value after a tool returned a large result', async () => {
+    const model = installFakeLoopModel(({ prompt, toolResults }) => {
+      if (toolResults.length === 0) return [{ toolName: 'list_rows', input: {} }];
+      if (toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(prompt, /textbox "Focus target"/), value: 'Jane Merchant' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'typed a name' } }];
+    });
+    const project = createProject({ 'tests/rows.e2e.ts': `
+      import { test, expect } from 'e2e';
+      import { defineTool } from 'e2e/agent';
+      import { z } from 'zod';
+      test('types a made-up name', async ({ app, agent, screen }) => {
+        await app.open();
+        await agent.act('type a plausible name into the focus target field', {
+          tools: { list_rows: defineTool({ inputSchema: z.object({}), execute: async () => Array.from({ length: 600 }, (_, i) => 'row-' + String(i)) }, { mutates: false }) },
+        });
+        await expect(screen.getByLabel('Focus target')).toHaveValue('Jane Merchant');
+      });
+    ` });
+    const options = { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'read-write' as const, agents: { default: { model } } } };
+    try {
+      expect((await runExisting(project, options)).exitCode).toBe(0);
+      const second = await runExisting(project, options);
+      expect(second.exitCode).toBe(0);
+      const step = resultByTitle(second, 'types a made-up name').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
+      expect(step.cache?.mode).not.toBe('missed');
+      expect(step.cache).not.toHaveProperty('derived');
     } finally { project.cleanup(); }
   }, 120_000);
 

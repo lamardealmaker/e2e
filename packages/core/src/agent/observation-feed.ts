@@ -483,9 +483,17 @@ export class ObservationFeed {
    * read off a node, so typing it must not replay.
    */
   noteToolOutput(output: unknown): void {
-    const { texts, truncated } = toolOutputTexts(output, MAX_TOOL_OUTPUT_TEXTS - this.toolTexts.size);
-    for (const text of texts) this.toolTexts.add(text);
+    const { texts, truncated } = toolOutputTexts(output, MAX_TOOL_OUTPUT_TEXTS);
     if (truncated) this.toolTextsCut = true;
+    // A result can be noted twice (by `budgets.runTool` and by the loop), so only a text not yet kept counts against the cap.
+    for (const text of texts) {
+      if (this.toolTexts.has(text)) continue;
+      if (this.toolTexts.size >= MAX_TOOL_OUTPUT_TEXTS) {
+        this.toolTextsCut = true;
+        break;
+      }
+      this.toolTexts.add(text);
+    }
   }
 
   /** One raw observation capture: retried at the engine, then redacted and bounded. */

@@ -63,6 +63,7 @@ describe('toolOutputTexts', () => {
 
   it('lists an object key with a digit in it, and neither a worded key nor an array index', () => {
     expect(toolOutputTexts({ 'TK-7': 'open', status: 'ok', rows: ['a', 'b'] }, 100).texts).toEqual(['TK-7', 'open', 'ok', 'a', 'b']);
+    expect(toolOutputTexts({ 'TK-8': undefined, 'TK-9': () => 'x', 'TK-10': Symbol('x'), 'TK-11': null }, 100).texts).toEqual(['TK-11']);
   });
 
   it('stops at the limit and says the list is not the whole result', () => {

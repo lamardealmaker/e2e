@@ -487,6 +487,7 @@ class LoopRun {
             result = tool.execute!(input, options);
           } catch (error) {
             this.ranCalls.set(options.toolCallId, Promise.resolve('failed'));
+            if (!GRAMMAR_TOOL_NAMES.has(name)) this.noteToolFailure(error);
             throw error;
           }
           // A grammar tool answers with the screen, which the step already keeps; any other tool's result is its own evidence.
@@ -504,8 +505,13 @@ class LoopRun {
   private noteToolOutput(result: unknown): void {
     const sink = toolOutputSinks.get(this.context);
     if (sink === undefined || isAsyncIterable(result)) return;
-    if (isPromiseLike(result)) void Promise.resolve(result).then(sink, () => undefined);
+    if (isPromiseLike(result)) void Promise.resolve(result).then(sink, (error: unknown) => this.noteToolFailure(error));
     else sink(result);
+  }
+
+  /** The model is told why a tool failed, so the message is read like a result. */
+  private noteToolFailure(error: unknown): void {
+    toolOutputSinks.get(this.context)?.(error instanceof Error ? error.message : error);
   }
 
   /** The calls the model sent before `toolCallId` in the current turn's reply; none when the id is not in it. */

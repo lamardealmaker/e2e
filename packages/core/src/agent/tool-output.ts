@@ -90,6 +90,7 @@ const WALK_FULL = Symbol('tool output walk reached its limit');
  * followed and nothing JSON drops is listed. A key with a digit in it is
  * listed too: a result keyed by id shows the id as a key, while a key like
  * `name` is the tool's wording and would only make the word unreplayable.
+ * A key whose value JSON drops is dropped with it.
  * `truncated` says the list is not the whole result: it held more than
  * `limit` texts, a string longer than the kept length, or a value JSON
  * cannot hold (a cycle, a BigInt).
@@ -105,7 +106,8 @@ export function toolOutputTexts(value: unknown, limit: number): { readonly texts
   try {
     // A function, for `this`: the holder tells an object's key from an array's index.
     JSON.stringify(value, function (this: unknown, key: string, entry: unknown) {
-      if (/\p{N}/u.test(key) && !Array.isArray(this)) keep(key);
+      const dropped = entry === undefined || typeof entry === 'function' || typeof entry === 'symbol';
+      if (/\p{N}/u.test(key) && !Array.isArray(this) && !dropped) keep(key);
       if (typeof entry === 'string' && entry !== '') keep(entry);
       else if (typeof entry === 'number' && Number.isFinite(entry)) keep(String(entry));
       return entry;

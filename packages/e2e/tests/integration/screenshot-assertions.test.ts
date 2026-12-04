@@ -461,7 +461,7 @@ test('home', async ({ app, screen }) => {
         expect(result.attempts).toHaveLength(2);
         expect(existsSync(path.join(ci.project.dir, 'tests', 'home.e2e.ts-snapshots'))).toBe(false);
         const attempt = result.attempts.at(-1)!;
-        expect(attempt.error?.message).toContain('CI writes none');
+        expect(attempt.error?.message).toContain("updateSnapshots is 'none', the default in CI");
         expect(attempt.error?.message).toContain(`\nactual: .e2e/results/${attempt.artifacts.find((artifact) => artifact.path?.includes('/snapshots/'))!.path}`);
         const kept = attempt.artifacts.find((artifact) => artifact.path?.endsWith(`snapshots/tests/home.e2e.ts-snapshots/home${SUFFIX}.png`));
         expect(kept).toBeDefined();
@@ -857,7 +857,7 @@ test('page', async ({ app, screen }) => {
         for (const [title, message] of [['button', 'the button kept its style'], ['page', 'the page kept its look']] as const) {
           const error = attemptOf(ci, title).error;
           expect(error?.message.startsWith(`${message}: expect.toHaveScreenshot failed\nno stored screenshot at `), title).toBe(true);
-          expect(error?.message, title).toContain('CI writes none');
+          expect(error?.message, title).toContain("updateSnapshots is 'none', the default in CI");
         }
         const outcome = await runExisting(project, options);
         for (const [title, message] of [['button', 'the button kept its style'], ['page', 'the page kept its look']] as const) {

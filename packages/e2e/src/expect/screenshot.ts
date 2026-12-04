@@ -182,8 +182,7 @@ async function keep(run: Run, expected: RgbaImage | undefined, settled: RgbaImag
   const { store, stored, heading } = run;
   if (expected === undefined && store.update === 'none') {
     const kept = await attach(run, path.join('snapshots', ...stored.shown.split('/')), settled);
-    const why = store.ci ? 'CI writes none without --update-snapshots' : "updateSnapshots is 'none'";
-    throw failure(heading, `no stored screenshot at ${stored.shown}, and ${why}; commit this run's there\nactual: ${kept}`, stored, 'no stored screenshot');
+    throw failure(heading, `no stored screenshot at ${stored.shown}, and updateSnapshots is 'none'${store.ci ? ', the default in CI' : ''}; commit this run's there\nactual: ${kept}`, stored, 'no stored screenshot');
   }
   const png = await encodePng(settled);
   // The encode runs off the event loop; a step cancelled meanwhile writes no stored screenshot.

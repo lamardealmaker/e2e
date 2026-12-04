@@ -78,7 +78,7 @@ Take the screenshots on the machine that renders them in CI: a Linux
 runner for the web and Android, a macOS runner with the same simulator for
 iOS.
 
-Without `--update-snapshots`, CI never writes into your repo. A missing
+By default CI never writes into your repo. A missing
 snapshot fails the test and saves the new image under
 `.e2e/results/.../snapshots/` so you can download and commit it.
 [`updateSnapshots`](/reference/config#updatesnapshots) sets what a run

@@ -62,7 +62,8 @@ describe('agent.act tools', () => {
       ${TOOLS_SOURCE}
       test('types the ticket a tool issued', async ({ app, agent, screen }) => {
         await app.open();
-        const ticket = 'TICKET-' + Math.random().toString(36).slice(2, 10).toUpperCase();
+        // Digits always: a key is noted only when it has one.
+        const ticket = 'TICKET-' + String(Date.now());
         await agent.act('type the next ticket into the focus target field', {
           tools: { next_ticket: defineTool({ inputSchema: z.object({}), execute: async () => ${result} }, { mutates: false }) },
         });

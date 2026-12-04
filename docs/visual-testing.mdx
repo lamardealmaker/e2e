@@ -138,8 +138,8 @@ await expect(screen).toHaveScreenshot('dashboard.png', {
 | `maskColor` | `#ff00ff` | Color of the mask boxes |
 | `timeout` | `assertionTimeout` | Assertion budget in milliseconds |
 
-To set a tolerance for every call, put it in the config. A call's own
-tolerance replaces it:
+To set a tolerance for every call, put it in the config. An option a call
+sets wins over it:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';

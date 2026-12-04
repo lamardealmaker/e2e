@@ -188,6 +188,7 @@ describe('resolveConfig', () => {
     { value: { threshold: 1.5 }, message: 'toHaveScreenshot.threshold must be a number from 0 to 1, got 1.5' },
     { value: { threshold: '0.1' }, message: 'toHaveScreenshot.threshold must be a number from 0 to 1, got "0.1"' },
     { value: { maxDiffPixelRatio: -0.1 }, message: 'toHaveScreenshot.maxDiffPixelRatio must be a number from 0 to 1, got -0.1' },
+    { value: { maxDiffPixelRatio: 1.5 }, message: 'toHaveScreenshot.maxDiffPixelRatio must be a number from 0 to 1, got 1.5' },
     { value: { maxDiffPixelRatio: Number.NaN }, message: 'toHaveScreenshot.maxDiffPixelRatio must be a number from 0 to 1, got NaN' },
     { value: { maxDiffPixels: 1.5 }, message: 'toHaveScreenshot.maxDiffPixels must be a whole number of pixels, 0 or more, got 1.5' },
     { value: { maxDiffPixels: -1 }, message: 'toHaveScreenshot.maxDiffPixels must be a whole number of pixels, 0 or more, got -1' },

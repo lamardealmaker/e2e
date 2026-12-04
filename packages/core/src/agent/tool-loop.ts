@@ -491,8 +491,9 @@ class LoopRun {
             throw error;
           }
           // A grammar tool answers with the screen, which the step already keeps; any other tool's result is its own evidence.
-          if (!GRAMMAR_TOOL_NAMES.has(name)) this.noteToolOutput(result);
-          const tracked = trackOutcome(name, result);
+          const note = GRAMMAR_TOOL_NAMES.has(name) ? undefined : toolOutputSinks.get(this.context);
+          if (note !== undefined) this.noteToolOutput(result);
+          const tracked = trackOutcome(name, result, note);
           this.ranCalls.set(options.toolCallId, tracked.problem);
           return tracked.result;
         },
@@ -1026,7 +1027,11 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
  * are preliminary; the iterable is relayed value by value, so the problem
  * settles only when the SDK has read it to the end.
  */
-function trackOutcome(name: string, result: unknown): { readonly result: unknown; readonly problem: Promise<string | undefined> } {
+function trackOutcome(
+  name: string,
+  result: unknown,
+  note?: (output: unknown) => void,
+): { readonly result: unknown; readonly problem: Promise<string | undefined> } {
   if (isPromiseLike(result)) {
     return { result, problem: Promise.resolve(result).then((output) => callProblem(name, output), () => 'failed') };
   }
@@ -1035,14 +1040,19 @@ function trackOutcome(name: string, result: unknown): { readonly result: unknown
   const problem = new Promise<string | undefined>((resolve) => {
     settle = resolve;
   });
-  return { result: relayOutputs(name, result, settle), problem };
+  return { result: relayOutputs(name, result, settle, note), problem };
 }
 
-/** Yields every value of a tool's async iterable, settling the call's problem from the last one, or as failed when it throws. */
+/**
+ * Yields every value of a tool's async iterable, settling the call's problem
+ * from the last one, or as failed when it throws. `note` gets what the
+ * model reads of it: the last value, or the failure's message.
+ */
 async function* relayOutputs(
   name: string,
   source: AsyncIterable<unknown>,
   settle: (problem: string | undefined) => void,
+  note?: (output: unknown) => void,
 ): AsyncGenerator<unknown> {
   let last: unknown;
   try {
@@ -1050,8 +1060,10 @@ async function* relayOutputs(
       last = value;
       yield value;
     }
+    note?.(last);
     settle(callProblem(name, last));
   } catch (error) {
+    note?.(error instanceof Error ? error.message : error);
     settle('failed');
     throw error;
   } finally {

@@ -125,12 +125,14 @@ export function derivedJoinReason(
   joined: string,
   instruction: string,
   params: Readonly<Record<string, JsonValue>> | undefined,
-  shown: Iterable<string>,
-  toolOutput: Iterable<string> = [],
+  evidence: Pick<StepEvidence, 'shown' | 'toolOutput' | 'toolOutputTruncated'> = {},
 ): 'whole-node' | 'minted-token' | 'tool-output' | undefined {
   const needle = normalize(joined);
   if (needle === '' || isLiteral(needle, instruction, params)) return undefined;
-  return shownReason(needle, shown) ?? (shownReason(needle, toolOutput) === undefined ? undefined : 'tool-output');
+  return (
+    shownReason(needle, evidence.shown ?? []) ??
+    (evidence.toolOutputTruncated === true || shownReason(needle, evidence.toolOutput ?? []) !== undefined ? 'tool-output' : undefined)
+  );
 }
 
 /**

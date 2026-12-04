@@ -150,11 +150,6 @@ export class ObservationFeed {
     return { shown: this.shown, pixels: this.pixelsSent, toolOutput: this.toolTexts, toolOutputTruncated: this.toolTextsCut };
   }
 
-  /** What the step's tools have returned so far, one string per value. */
-  toolOutputText(): ReadonlySet<string> {
-    return this.toolTexts;
-  }
-
   /** True once a screenshot went to the model in this step; text drawn in it is not in `shownText`. */
   get pixelsShown(): boolean {
     return this.pixelsSent;

@@ -842,7 +842,7 @@ export class ActionDispatcher {
     if (this.typedRun.length > MAX_TYPED_RUN) this.typedRun.shift();
     for (let start = 0; start < this.typedRun.length - 1; start += 1) {
       const joined = this.typedRun.slice(start).map((typed) => typed.value).join('');
-      const reason = derivedJoinReason(joined, this.options.instruction, this.options.params, this.feed.shownText(), this.feed.toolOutputText());
+      const reason = derivedJoinReason(joined, this.options.instruction, this.options.params, this.feed.evidence());
       if (reason === undefined) continue;
       trace.gapFrom(this.typedRun[start]!.index, reason);
       return;

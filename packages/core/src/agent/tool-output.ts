@@ -79,6 +79,18 @@ function formatBytes(bytes: number): string {
  */
 export const toolOutputSinks = realmSlot<(output: unknown) => void>('e2e.tool-output-sink.v1');
 
+/**
+ * What the model reads of a tool's `toModelOutput` answer: its text or
+ * JSON, and the text parts of a content list. Media is left out, since no
+ * typed value is matched against it and its size would cut the evidence.
+ */
+export function modelOutputEvidence(output: unknown): unknown {
+  if (typeof output !== 'object' || output === null) return output;
+  const { type, value } = output as { readonly type?: unknown; readonly value?: unknown };
+  if (type !== 'content' || !Array.isArray(value)) return value;
+  return value.map((part: unknown) => (typeof part === 'object' && part !== null && 'text' in part ? part.text : undefined));
+}
+
 /** Characters of one string of a tool result kept as evidence. */
 const MAX_TOOL_TEXT_CHARS = MAX_TOOL_OUTPUT_BYTES;
 

@@ -88,6 +88,7 @@ describe('agent.act tools', () => {
     ['an error', (ticket: string): string => { throw new Error(`quota reached after ${ticket}`); }],
     ['a rejection', (ticket: string): Promise<string> => Promise.reject(new Error(`quota reached after ${ticket}`))],
     ['a streamed value', async function* (ticket: string): AsyncGenerator<string> { yield 'issuing'; yield ticket; }],
+    ['a converted value', (ticket: string): { readonly held: string } => ({ held: ticket.replace('TICKET-', '') })],
   ])('never replays %s from a tool an executor added to its own loop', async (_shape, answer) => {
     let issued = 0;
     const executor = createToolLoopExecutor({
@@ -96,7 +97,9 @@ describe('agent.act tools', () => {
       buildPrompt: (ctx) => ctx.step.instruction,
       tools: (ctx, { guard }) => ({
         ...createGrammarTools(ctx, { guard }),
-        next_ticket: { description: 'Issues a ticket.', inputSchema: z.object({}), execute: () => answer(`TICKET-${String(Date.now())}${String((issued += 1))}`) },
+        next_ticket: { description: 'Issues a ticket.', inputSchema: z.object({}), execute: () => answer(`TICKET-${String(Date.now())}${String((issued += 1))}`),
+          toModelOutput: ({ output }: { output: unknown }) => ({ type: 'text' as const, value: typeof output === 'object' && output !== null && 'held' in output ? `TICKET-${String(output.held)}` : String(output) }),
+        },
       }),
     });
     const model = installFakeLoopModel(({ toolResults, lastToolResult }) => {

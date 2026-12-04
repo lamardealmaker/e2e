@@ -13,7 +13,7 @@
 
 import { executorRedactors, redactToolResult } from './redaction.ts';
 import { GRAMMAR_TOOL_NAMES } from './action-names.ts';
-import { toolOutputSinks } from './tool-output.ts';
+import { modelOutputEvidence, toolOutputSinks } from './tool-output.ts';
 import { processSecrets, redactProviderKeys } from '../run/secrecy.ts';
 import type { StepTurn } from '../run/steps.ts';
 import type { AssistantModelMessage, ModelMessage, StepResult, Tool, ToolCallPart, ToolExecutionOptions, ToolSet } from 'ai';
@@ -475,8 +475,21 @@ class LoopRun {
         recorded[name] = tool;
         continue;
       }
+      const convert = tool.toModelOutput;
       recorded[name] = {
         ...tool,
+        // The model reads the converted output, which can spell a value the result does not.
+        ...(convert === undefined || GRAMMAR_TOOL_NAMES.has(name)
+          ? {}
+          : {
+              toModelOutput: (options: Parameters<typeof convert>[0]) => {
+                const output: unknown = convert(options);
+                const note = (settled: unknown): void => this.noteToolOutput(modelOutputEvidence(settled));
+                if (isPromiseLike(output)) void Promise.resolve(output).then(note, () => undefined);
+                else note(output);
+                return output;
+              },
+            }),
         execute: (input: never, options: ToolExecutionOptions<unknown>) => {
           if (this.callsBefore(options.toolCallId).some((call) => call.toolName === 'complete_step')) {
             return Promise.resolve(`${name} did not run: complete_step came before it in this turn, and nothing after a verdict runs.`);

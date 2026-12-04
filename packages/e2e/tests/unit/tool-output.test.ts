@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boundToolOutput, MAX_TOOL_OUTPUT_BYTES, MAX_TOOL_OUTPUT_LINES, toolOutputTexts } from '@e2e-dev/core/lib/agent/tool-output';
+import { boundToolOutput, MAX_TOOL_OUTPUT_BYTES, MAX_TOOL_OUTPUT_LINES, modelOutputEvidence, toolOutputTexts } from '@e2e-dev/core/lib/agent/tool-output';
 
 /** The whole returned text, notice included, must fit the advertised limits. */
 function expectWithinLimits(text: string, maxLines = MAX_TOOL_OUTPUT_LINES, maxBytes = MAX_TOOL_OUTPUT_BYTES): void {
@@ -84,5 +84,14 @@ describe('toolOutputTexts', () => {
     cycle['self'] = cycle;
     expect(toolOutputTexts(cycle, 10)).toEqual({ texts: ['TK-2'], truncated: true });
     expect(toolOutputTexts({ id: 'TK-3', big: 1n }, 10)).toEqual({ texts: ['TK-3'], truncated: true });
+  });
+});
+
+describe('modelOutputEvidence', () => {
+  it('keeps the text and JSON the model reads, and no media', () => {
+    expect(modelOutputEvidence({ type: 'text', value: 'code TK-1' })).toBe('code TK-1');
+    expect(modelOutputEvidence({ type: 'json', value: { id: 'TK-2' } })).toEqual({ id: 'TK-2' });
+    expect(modelOutputEvidence({ type: 'content', value: [{ type: 'text', text: 'TK-3' }, { type: 'media', data: 'AAAA', mediaType: 'image/png' }] })).toEqual(['TK-3', undefined]);
+    expect(modelOutputEvidence('plain')).toBe('plain');
   });
 });

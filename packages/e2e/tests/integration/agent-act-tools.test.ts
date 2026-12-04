@@ -46,7 +46,11 @@ describe('agent.act tools', () => {
     } finally { project.cleanup(); }
   });
 
-  it('never replays a value a tool returned: the next run types its own', async () => {
+  // Structured results, read as the model reads them: a value spelled by toJSON, and an id that is a key.
+  it.each([
+    ['a value', '({ issued: { toJSON: () => ticket } })'],
+    ['a key', "({ [ticket]: 'open' })"],
+  ])('never replays %s a tool returned: the next run types its own', async (_shape, result) => {
     const model = installFakeLoopModel(({ prompt, toolResults }) => {
       const ticket = /TICKET-[A-Z0-9]+/u.exec(toolResults.join(' '))?.[0];
       if (ticket === undefined) return [{ toolName: 'next_ticket', input: {} }];
@@ -60,8 +64,7 @@ describe('agent.act tools', () => {
         await app.open();
         const ticket = 'TICKET-' + Math.random().toString(36).slice(2, 10).toUpperCase();
         await agent.act('type the next ticket into the focus target field', {
-          // Structured, and spelled by toJSON: the cache reads the result as the model does.
-          tools: { next_ticket: defineTool({ inputSchema: z.object({}), execute: async () => ({ issued: { toJSON: () => ticket } }) }, { mutates: false }) },
+          tools: { next_ticket: defineTool({ inputSchema: z.object({}), execute: async () => ${result} }, { mutates: false }) },
         });
         await expect(screen.getByLabel('Focus target')).toHaveValue(ticket);
       });

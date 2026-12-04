@@ -61,13 +61,17 @@ const MAX_TOOL_OUTPUT_TEXTS = 512;
 /**
  * The strings and numbers a tool result holds as the model reads it, as
  * text: walked by `JSON.stringify`, so a `toJSON` (a URL, a Date) is
- * followed and nothing JSON drops is listed.
+ * followed and nothing JSON drops is listed. A key with a digit in it is
+ * listed too: a result keyed by id shows the id as a key, while a key like
+ * `name` is the tool's wording and would only make the word unreplayable.
  */
 function leafTexts(value: unknown): string[] {
   const texts: string[] = [];
   try {
-    JSON.stringify(value, (_key, entry: unknown) => {
+    // A function, for `this`: the holder tells an object's key from an array's index.
+    JSON.stringify(value, function (this: unknown, key: string, entry: unknown) {
       if (texts.length < MAX_TOOL_OUTPUT_TEXTS) {
+        if (/\p{N}/u.test(key) && !Array.isArray(this)) texts.push(key);
         if (typeof entry === 'string' && entry !== '') texts.push(entry);
         else if (typeof entry === 'number' && Number.isFinite(entry)) texts.push(String(entry));
       }

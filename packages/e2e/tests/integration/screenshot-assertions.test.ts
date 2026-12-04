@@ -249,6 +249,52 @@ test('tolerant', async ({ app, screen }) => {
   );
 
   it(
+    'starts every call from the config tolerance, and a call that sets a pixel budget uses its own',
+    async () => {
+      let screen = screenPng(WHITE, BLUE);
+      const { fake } = screenEngine(() => screen);
+      const test = `import { test, expect } from 'e2e';
+
+test('from the config', async ({ app, screen }) => {
+  await app.open('/');
+  await expect(screen).toHaveScreenshot('home', { timeout: 1000 });
+});
+
+test('stricter pixels', async ({ app, screen }) => {
+  await app.open('/');
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixels: 0, timeout: 1000 });
+});
+
+test('stricter ratio', async ({ app, screen }) => {
+  await app.open('/');
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0, timeout: 1000 });
+});
+`;
+      const pixels = BUTTON.width * BUTTON.height;
+      const under = (toHaveScreenshot: NonNullable<E2EConfig['toHaveScreenshot']>) => ({ appUrl: FAKE_APP_URL, config: fakeConfig(fake, { toHaveScreenshot }) });
+      /** Which of the three tests pass under a config tolerance. */
+      const passes = async (toHaveScreenshot: NonNullable<E2EConfig['toHaveScreenshot']>): Promise<boolean[]> => {
+        const outcome = await runExisting(project, under(toHaveScreenshot));
+        return ['from the config', 'stricter pixels', 'stricter ratio'].map((title) => attemptOf(outcome, title).error === undefined);
+      };
+      const { project } = await runProject({ 'tests/tolerant.e2e.ts': test }, { ...under({}), runOptions: { updateSnapshots: true } });
+      try {
+        screen = screenPng(WHITE, RED);
+        expect(await passes({})).toEqual([false, false, false]);
+        // A call that sets either budget uses neither of the config's.
+        expect(await passes({ maxDiffPixels: pixels })).toEqual([true, false, false]);
+        expect(await passes({ maxDiffPixelRatio: pixels / (WIDTH * HEIGHT) })).toEqual([true, false, false]);
+        expect(await passes({ maxDiffPixels: pixels, maxDiffPixelRatio: (pixels - 1) / (WIDTH * HEIGHT) })).toEqual([false, false, false]);
+        // No call sets a threshold, so every one takes the config's, under which no pixel differs.
+        expect(await passes({ threshold: 1 })).toEqual([true, true, true]);
+      } finally {
+        project.cleanup();
+      }
+    },
+    120_000,
+  );
+
+  it(
     'fails on a screen that never holds still, with the last two screenshots and their diff attached',
     async () => {
       let frame = 0;

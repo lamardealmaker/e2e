@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import type { ImageTolerance } from '../internal/image.ts';
 import type { ArtifactSink } from './fixtures.ts';
 
 /** Where one attempt keeps its screenshots, and how it names them. */
@@ -26,6 +27,8 @@ export interface ScreenshotContext {
    */
   readonly written: WrittenScreenshots;
   readonly artifacts: ArtifactSink;
+  /** The tolerance a call starts from; each of its own options wins. */
+  readonly tolerance: ImageTolerance;
 }
 
 /** What `createScreenshotContext` reads about the attempt. */
@@ -39,6 +42,7 @@ export interface ScreenshotContextOptions {
   readonly titlePath: readonly string[];
   readonly written: WrittenScreenshots;
   readonly artifacts: ArtifactSink;
+  readonly tolerance: ImageTolerance;
 }
 
 /**
@@ -82,5 +86,6 @@ export function createScreenshotContext(options: ScreenshotContextOptions): Scre
     ci: options.ci,
     written: options.written,
     artifacts: options.artifacts,
+    tolerance: options.tolerance,
   };
 }

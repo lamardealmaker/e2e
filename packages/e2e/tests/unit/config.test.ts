@@ -170,6 +170,31 @@ describe('resolveConfig', () => {
     expect(() => resolve(invalid({ toPass: value }))).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message }));
   });
 
+  it('defaults each toHaveScreenshot tolerance independently, and keeps it out of the config digest', () => {
+    const defaults = { threshold: 0.2, maxDiffPixels: undefined, maxDiffPixelRatio: undefined };
+    expect(resolve({}).toHaveScreenshot).toEqual(defaults);
+    expect(resolve({ toHaveScreenshot: {} }).toHaveScreenshot).toEqual(defaults);
+    expect(resolve({ toHaveScreenshot: { maxDiffPixels: 0 } }).toHaveScreenshot).toEqual({ ...defaults, maxDiffPixels: 0 });
+    const loose = resolve({ toHaveScreenshot: { threshold: 0, maxDiffPixels: 50, maxDiffPixelRatio: 1 } });
+    expect(loose.toHaveScreenshot).toEqual({ threshold: 0, maxDiffPixels: 50, maxDiffPixelRatio: 1 });
+    expect(loose.configDigest).toBe(resolve({}).configDigest);
+  });
+
+  it.each([
+    { value: null, message: 'toHaveScreenshot must be an object, got null' },
+    { value: 0.1, message: 'toHaveScreenshot must be an object, got 0.1' },
+    { value: { treshold: 0.1 }, message: 'toHaveScreenshot has unknown key "treshold"; did you mean "threshold"?' },
+    { value: { mask: [] }, message: 'toHaveScreenshot has unknown key "mask"; expected one of threshold, maxDiffPixels, maxDiffPixelRatio' },
+    { value: { threshold: 1.5 }, message: 'toHaveScreenshot.threshold must be a number from 0 to 1, got 1.5' },
+    { value: { threshold: '0.1' }, message: 'toHaveScreenshot.threshold must be a number from 0 to 1, got "0.1"' },
+    { value: { maxDiffPixelRatio: -0.1 }, message: 'toHaveScreenshot.maxDiffPixelRatio must be a number from 0 to 1, got -0.1' },
+    { value: { maxDiffPixelRatio: Number.NaN }, message: 'toHaveScreenshot.maxDiffPixelRatio must be a number from 0 to 1, got NaN' },
+    { value: { maxDiffPixels: 1.5 }, message: 'toHaveScreenshot.maxDiffPixels must be a whole number of pixels, 0 or more, got 1.5' },
+    { value: { maxDiffPixels: -1 }, message: 'toHaveScreenshot.maxDiffPixels must be a whole number of pixels, 0 or more, got -1' },
+  ])('refuses invalid toHaveScreenshot config with "$message"', ({ value, message }) => {
+    expect(() => resolve(invalid({ toHaveScreenshot: value }))).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message }));
+  });
+
   it('validates tests as globs at resolution, not at collection', () => {
     /** The code and message of the error `resolve` throws for `raw`. */
     const failure = (raw: Partial<E2EConfig>): { code: string; message: string } => {

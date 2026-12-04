@@ -2,11 +2,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
-import { replayTrace, verifyEndState, type ReplayHost } from '@e2e-dev/core/lib/agent/replay';
+import { replayTrace, verifyEndState, type ReplayHost, type ReplayOutcome, type ReplayToolResult } from '@e2e-dev/core/lib/agent/replay';
 import { deltaMismatch } from '@e2e-dev/core/lib/cache/anchors';
 import { maskedOutputDigest } from '@e2e-dev/core/lib/cache/tool-template';
 import type { RecordedAction, TraceTargetDescriptor } from '@e2e-dev/core/lib/cache/trace';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
+import type { JsonValue } from '@e2e-dev/core/lib/types';
 import { email, makeHost, screen, trace, upgrade, VIEWPORT, type TestHost } from '../helpers/replay-host.ts';
 
 beforeEach(() => {
@@ -189,201 +190,89 @@ describe('replayTrace', () => {
     expect(outcome).toMatchObject({ completed: false, executed: 1, stopReason: 'gap', derived: 'minted-token' });
   });
 
-  describe('callTool replay', () => {
-    const digest = 'a'.repeat(64);
-    const otherDigest = 'b'.repeat(64);
+  describe('project tool calls', () => {
+    const recordedCall = (tool: string, mutates: boolean, recorded: JsonValue, boundPaths?: readonly string[]): RecordedAction => ({
+      name: 'callTool',
+      summary: `tool ${tool}`,
+      tool,
+      mutates,
+      input: {},
+      outputDigest: maskedOutputDigest(recorded, boundPaths ?? []),
+      ...(boundPaths === undefined ? {} : { boundPaths }),
+    });
+    const returning = (result: ReplayToolResult): ReplayHost => ({ ...makeHost({}), callTool: async () => result });
 
-    it('continues when a deterministic tool returns the same output digest', async () => {
+    it('runs a tool that returns what it recorded, records it, and tells a later hand-off its output', async () => {
       const committed: unknown[] = [];
-      const host: ReplayHost = {
-        ...makeHost({}),
-        callTool: async () => ({ status: 'ok', output: { ok: true }, outputDigest: digest }),
-        commitReplayedTool: (call) => void committed.push(call),
-      };
-      const outcome = await replayTrace(
-        host,
-        trace([
-          tapUpgrade,
-          { name: 'callTool', summary: 'tool check_flag', tool: 'check_flag', mutates: false, input: {}, outputDigest: digest },
-          tapUpgrade,
-        ]),
-      );
-      expect(outcome).toMatchObject({ completed: true, executed: 3, total: 3 });
-      expect(committed).toEqual([{ tool: 'check_flag', mutates: false, input: {}, output: { ok: true } }]);
+      const host: ReplayHost = { ...returning({ status: 'ok', output: { ready: true } }), commitReplayedTool: (call) => void committed.push(call) };
+      const outcome = await replayTrace(host, trace([tapUpgrade, recordedCall('check_ready', false, { ready: true }), { name: 'tool', summary: 'tool seed_cart' }]));
+      expect(outcome).toMatchObject({ completed: false, executed: 2, stopReason: 'gap' });
+      expect(outcome.summaries).toEqual(['tap button "Upgrade"', 'tool check_ready -> {"ready":true}']);
+      expect(committed).toEqual([expect.objectContaining({ tool: 'check_ready', input: {}, output: { ready: true } })]);
     });
 
-    it('binds fresh output paths into downstream actions and end anchors when digest changes', async () => {
+    it('fills later actions and the end state from the fresh output of a bound field', async () => {
       const typed: unknown[] = [];
-      const base = makeHost({ onAction: (name, detail) => { if (name === 'type') typed.push(detail); } });
       const host: ReplayHost = {
-        ...base,
-        callTool: async () => ({ status: 'ok', output: { code: '918273' }, outputDigest: otherDigest }),
+        ...makeHost({ onAction: (name, detail) => { if (name === 'type') typed.push(detail); } }),
+        callTool: async () => ({ status: 'ok', output: { code: '918273' } }),
       };
-      const outcome = await replayTrace(
-        host,
-        {
-          ...trace([
-            {
-              name: 'callTool',
-              summary: 'tool read_inbox',
-              tool: 'read_inbox',
-              mutates: false,
-              input: { to: 'ada' },
-              outputDigest: digest,
-              boundPaths: ['/code'],
-              maskedOutputDigest: maskedOutputDigest({ code: '482910' }, ['/code']),
-            },
-            { name: 'type', summary: 'type "{{tool:0:/code}}"', target: { role: 'textbox', name: 'Email' }, value: '{{tool:0:/code}}' },
-          ]),
-          endPath: '/ok/{{tool:0:/code}}',
-          endAnchors: [{ role: 'status', name: 'Code {{tool:0:/code}}' }],
-        },
-      );
-      expect(outcome).toMatchObject({ completed: true, executed: 2, total: 2 });
+      const outcome = await replayTrace(host, {
+        ...trace([
+          recordedCall('read_inbox', false, { code: '482910' }, ['/code']),
+          { name: 'type', summary: 'type "{{tool:0:/code}}"', target: { role: 'textbox', name: 'Email' }, value: '{{tool:0:/code}}' },
+        ]),
+        endPath: '/ok/{{tool:0:/code}}',
+        endAnchors: [{ role: 'status', name: 'Code {{tool:0:/code}}' }],
+      });
+      expect(outcome).toMatchObject({ completed: true, executed: 2 });
       expect(typed).toEqual([expect.objectContaining({ value: '918273' })]);
-      expect(outcome.summaries).toEqual(['tool read_inbox -> {"code":"918273"}', 'type "918273"']);
-      expect(outcome.resolvedTrace?.endPath).toBe('/ok/918273');
-      expect(outcome.resolvedTrace?.endAnchors?.[0]?.name).toBe('Code 918273');
-      expect(outcome.resolvedTrace?.actions[1]).toMatchObject({ value: '918273' });
+      expect(outcome.summaries[1]).toBe('type "918273"');
+      expect(outcome.resolvedTrace).toMatchObject({ endPath: '/ok/918273', endAnchors: [{ name: 'Code 918273' }], actions: [{}, { value: '918273' }] });
     });
 
     it.each([
       ['an unbound flag flips', { ready: true, id: 'item-1' }, { ready: false, id: 'item-2' }, '/id'],
       ['the unbound half of a value changes', { first: 'Ada', last: 'Lovelace' }, { first: 'Grace', last: 'Hopper' }, '/first'],
-    ])('hands off as a gap when %s beside a bound field', async (_label, recorded, fresh, pointer) => {
-      const host: ReplayHost = {
-        ...makeHost({}),
-        callTool: async () => ({ status: 'ok', output: fresh, outputDigest: otherDigest }),
-      };
+      ['a bound field is gone', { code: '482910' }, { other: 'x' }, '/code'],
+    ])('hands off before acting on stale data when %s', async (_label, recorded, fresh, pointer) => {
       const outcome = await replayTrace(
-        host,
+        returning({ status: 'ok', output: fresh }),
         trace([
           tapUpgrade,
-          {
-            name: 'callTool',
-            summary: 'tool lookup',
-            tool: 'lookup',
-            mutates: false,
-            input: {},
-            outputDigest: digest,
-            boundPaths: [pointer],
-            maskedOutputDigest: maskedOutputDigest(recorded, [pointer]),
-          },
+          recordedCall('lookup', false, recorded, [pointer]),
           { name: 'type', summary: 'type value', target: { role: 'textbox', name: 'Email' }, value: `{{tool:1:${pointer}}}` },
         ]),
       );
-      expect(outcome).toMatchObject({ completed: false, executed: 1, stopReason: 'gap', stoppedAt: { index: 2, why: 'tool output changed' } });
+      expect(outcome).toMatchObject({ completed: false, executed: 1, stopReason: 'gap' });
     });
 
-    it('types a literal tool placeholder in a trace with no bound tool call', async () => {
+    it('types a literal tool placeholder in a recording with no bound tool call', async () => {
       const typed: unknown[] = [];
       const host = makeHost({ onAction: (name, detail) => { if (name === 'type') typed.push(detail); } });
-      const outcome = await replayTrace(
-        host,
-        trace([{ name: 'type', summary: 'type note', target: { role: 'textbox', name: 'Email' }, value: 'see {{tool:0:/code}}' }]),
-      );
+      const outcome = await replayTrace(host, trace([{ name: 'type', summary: 'type note', target: { role: 'textbox', name: 'Email' }, value: 'see {{tool:0:/code}}' }]));
       expect(outcome).toMatchObject({ completed: true, executed: 1 });
-      expect(outcome.resolvedTrace).toBeUndefined();
       expect(typed).toEqual([expect.objectContaining({ value: 'see {{tool:0:/code}}' })]);
     });
 
-    it('hands off as action-uncertain when a mutating tool throws after it ran', async () => {
-      const host: ReplayHost = {
-        ...makeHost({}),
-        callTool: async () => ({ status: 'failed', why: 'tool "seed_cart" threw', uncertain: true }),
-      };
-      const outcome = await replayTrace(
-        host,
-        trace([tapUpgrade, { name: 'callTool', summary: 'tool seed_cart', tool: 'seed_cart', mutates: true, input: {}, outputDigest: digest }]),
-      );
-      expect(outcome).toMatchObject({ completed: false, executed: 1, stopReason: 'action-uncertain', uncertainAction: 'tool seed_cart' });
-    });
-
-    it('counts a mutating tool whose output cannot be cached before it hands off', async () => {
-      const host: ReplayHost = {
-        ...makeHost({}),
-        callTool: async () => ({ status: 'gap', why: 'tool output cannot be cached' }),
-      };
-      const outcome = await replayTrace(
-        host,
-        trace([tapUpgrade, { name: 'callTool', summary: 'tool seed_cart', tool: 'seed_cart', mutates: true, input: {}, outputDigest: digest }, tapUpgrade]),
-      );
-      expect(outcome).toMatchObject({ completed: false, executed: 2, stopReason: 'gap' });
-      expect(outcome.summaries).toEqual(['tap button "Upgrade"', 'tool seed_cart']);
+    it.each<[string, ReplayToolResult, Partial<ReplayOutcome>, readonly string[]]>([
+      ['threw after it ran', { status: 'failed', why: 'threw', uncertain: true }, { stopReason: 'action-uncertain', uncertainAction: 'tool seed_cart' }, ['tap button "Upgrade"']],
+      ['returned something that cannot be cached', { status: 'gap', why: 'uncacheable', ran: true }, { stopReason: 'gap' }, ['tap button "Upgrade"', 'tool seed_cart']],
+      ['returned a different output', { status: 'ok', output: { cartId: 'cart_2' } }, { stopReason: 'gap' }, ['tap button "Upgrade"', 'tool seed_cart']],
+      ['could not run with its recorded input', { status: 'gap', why: 'transforms', ran: false }, { stopReason: 'gap' }, ['tap button "Upgrade"']],
+      ['is gone', { status: 'failed', why: 'unavailable' }, { stopReason: 'action-failed' }, ['tap button "Upgrade"']],
+    ])('hands off at a mutating tool that %s, counting it only when it ran', async (_label, result, expected, summaries) => {
+      const outcome = await replayTrace(returning(result), trace([tapUpgrade, recordedCall('seed_cart', true, { cartId: 'cart_1' }), tapUpgrade]));
+      expect(outcome).toMatchObject({ completed: false, ...expected });
+      expect(outcome.summaries).toEqual(summaries);
     });
 
     it('looks at the screen before a mutating tool that follows another action', async () => {
-      const host: ReplayHost & { looks: unknown[] } = {
-        ...makeHost({}),
-        callTool: async () => ({ status: 'ok', output: { ok: true }, outputDigest: digest }),
-      };
-      await replayTrace(
-        host,
-        trace([
-          { name: 'navigate', summary: 'navigate to "/cart"', url: '/cart' },
-          { name: 'callTool', summary: 'tool seed_cart', tool: 'seed_cart', mutates: true, input: {}, outputDigest: digest },
-        ]),
-        { looksBeforeFree: () => true },
-      );
+      const host = { ...makeHost({}), callTool: async (): Promise<ReplayToolResult> => ({ status: 'ok', output: { ok: true } }) };
+      await replayTrace(host, trace([{ name: 'navigate', summary: 'navigate to "/cart"', url: '/cart' }, recordedCall('seed_cart', true, { ok: true })]), {
+        looksBeforeFree: () => true,
+      });
       expect(host.looks).toHaveLength(1);
-    });
-
-    it('stops as a gap when an unbound tool output changes or a bound path is missing', async () => {
-      const readOnlyHost: ReplayHost = {
-        ...makeHost({}),
-        callTool: async () => ({ status: 'ok', output: { changed: true }, outputDigest: otherDigest }),
-      };
-      const unbound = await replayTrace(
-        readOnlyHost,
-        trace([
-          tapUpgrade,
-          { name: 'callTool', summary: 'tool check_flag', tool: 'check_flag', mutates: false, input: {}, outputDigest: digest },
-          tapUpgrade,
-        ]),
-      );
-      expect(unbound).toMatchObject({ completed: false, executed: 1, stopReason: 'gap' });
-
-      const missingPath = await replayTrace(
-        readOnlyHost,
-        trace([
-          tapUpgrade,
-          { name: 'callTool', summary: 'tool read_inbox', tool: 'read_inbox', mutates: false, input: {}, outputDigest: digest, boundPaths: ['/code'] },
-          { name: 'type', summary: 'type code', target: { role: 'textbox', name: 'Email' }, value: '{{tool:1:/code}}' },
-        ]),
-      );
-      expect(missingPath).toMatchObject({ completed: false, executed: 1, stopReason: 'gap' });
-    });
-
-    it('counts a mutating tool as executed when its unbound output changes and stops as a gap', async () => {
-      const host: ReplayHost = {
-        ...makeHost({}),
-        callTool: async () => ({ status: 'ok', output: { cartId: 'cart_2' }, outputDigest: otherDigest }),
-      };
-      const outcome = await replayTrace(
-        host,
-        trace([
-          tapUpgrade,
-          { name: 'callTool', summary: 'tool seed_cart', tool: 'seed_cart', mutates: true, input: {}, outputDigest: digest },
-          tapUpgrade,
-        ]),
-      );
-      expect(outcome).toMatchObject({ completed: false, executed: 2, stopReason: 'gap' });
-      expect(outcome.summaries).toEqual(['tap button "Upgrade"', 'tool seed_cart']);
-    });
-
-    it('stops with action-failed when the tool is missing or rejects', async () => {
-      const host: ReplayHost = {
-        ...makeHost({}),
-        callTool: async () => ({ status: 'failed', why: 'tool "read_inbox" is unavailable or changed' }),
-      };
-      const outcome = await replayTrace(
-        host,
-        trace([
-          tapUpgrade,
-          { name: 'callTool', summary: 'tool read_inbox', tool: 'read_inbox', mutates: false, input: {}, outputDigest: digest },
-        ]),
-      );
-      expect(outcome).toMatchObject({ completed: false, executed: 1, stopReason: 'action-failed' });
     });
   });
 

@@ -243,9 +243,9 @@ interacted with a control that had no usable description.
 Some actions can't be replayed safely and are marked as a `gap`, so the live
 agent handles them instead:
 
-- calling a [project tool](/tools) whose output changed in a field no later
-  action uses (a tool that returns the same output, or new values only in the
-  JSON fields later actions use, replays without calling the model),
+- calling a [project tool](/tools) that returns something new, unless the
+  only new values are ones later actions used, such as a code typed into a
+  field (see [cached runs](/tools#cached-runs)),
 - typing a value the agent read off the screen (like a freshly generated
   one-time code or token), worked out from the current date, or read from a
   screenshot.
@@ -261,10 +261,10 @@ first character.
 
 Each entry is a JSON file under `.e2e/cache/` containing the recorded
 actions, target descriptions, typed text, a short summary, and the expected
-end-state checks. A [project tool](/tools) call stores the tool's name, its
-input, digests of its output, and the paths of the output fields later
-actions use. Replay runs the configured tool again with that input, after
-checking it against the tool's `inputSchema`. Recordings never store
+end-state checks. For a [project tool](/tools) call it holds the tool's name
+and input, a hash of what the tool returned, and where in that result the
+values later actions used were. A cached run calls the tool again with that
+input. Recordings never store
 prompts, transcripts, screenshots, DOM trees, or secret values (secret
 fills store only the secret's name).
 

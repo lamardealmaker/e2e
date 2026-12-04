@@ -21,7 +21,7 @@ import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
 import { actionEvent, containerKey, describeAction, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
 import { describePosition, hasTwinsWithoutTestId } from '../cache/relocate.ts';
-import { sanitizeToolInput } from '../cache/tool-template.ts';
+import { canonicalToolOutput, sanitizeToolInput } from '../cache/tool-template.ts';
 import { appNavigation } from '../cache/route.ts';
 import { isTapActionName, type NodeActionName, type PointActionName, type RecordedAction } from '../cache/trace.ts';
 import { derivedJoinReason, derivedReason } from './derived.ts';
@@ -141,8 +141,6 @@ function requireClickModifiers(value: readonly KeyModifier[], verb: NodeActionNa
 export interface ActionDispatcherOptions {
   /** Whether this step may only inspect the app. */
   readonly readOnly?: boolean;
-  /** True when the step's project tools can be invoked again by trace replay. */
-  readonly replayableTools?: boolean;
   readonly instruction: string;
   readonly params: Readonly<Record<string, JsonValue>> | undefined;
   /** Secrets declared in the step's params, by stable name; the only ones `typeSecret` may fill. */
@@ -399,9 +397,10 @@ export class ActionDispatcher {
 
   /**
    * Records project tools through the same budget and operation queue as
-   * grammar actions. Built-in agent calls with `input` are recorded as
-   * replayable `callTool` actions once they return secret-free JSON; failures
-   * or calls without `input` stay as replay-ending `tool` gaps.
+   * grammar actions. A call that names its `input` (`runProjectTool`) is
+   * recorded as a replayable `callTool` once it returns plain, secret-free
+   * JSON; a call that throws, returns anything else, or names no input stays
+   * a replay-ending `tool` gap.
    */
   runTool<T>(call: { name: string; mutates: boolean; input?: unknown }, body: () => Promise<T>): Promise<T> {
     const run = async (): Promise<T> => {
@@ -414,29 +413,30 @@ export class ActionDispatcher {
         this.typedRun = [];
       }
       const trace = this.options.trace();
-      const replayable = this.options.replayableTools === true && 'input' in call;
-      // Read-only probes run by trace replay are recorded only if replay
-      // continues past them (so a digest-mismatch hand-off leaves no duplicate).
-      const deferRecord = this.accounting.replayingTrace && !call.mutates && replayable;
+      const redact = this.runtime.redact;
+      // A read-only call a trace replay runs is recorded by the replay, once
+      // it continues past it, so a hand-off there leaves no duplicate.
+      const replayed = this.accounting.replayingTrace && !call.mutates && 'input' in call;
+      // Taken before the body runs: `execute` may change the object it was handed.
+      const input = trace !== undefined && 'input' in call && !replayed && redact(call.name) === call.name ? sanitizeToolInput(call.input, redact) : undefined;
       // `typedRun` stays intact for read-only calls so a split code typed
       // before and after one still moves the gap back to its first piece.
-      const slot = deferRecord
-        ? undefined
-        : replayable
-          ? trace?.reserveToolGap(call.name)
-          : (trace?.recordGap(call.name), undefined);
-      // Taken before the body runs: `execute` may change the object it was handed.
-      const input = slot === undefined ? undefined : sanitizeToolInput(call.input, this.runtime.redact);
+      const slot = replayed ? undefined : input === undefined ? (trace?.recordGap(call.name), undefined) : trace?.beginToolCall(call.name);
       const name = `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`;
       let value: T;
       try {
         value = await instrumentPhase(this.runtime, { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name }, body);
       } catch (cause) {
-        trace?.finishToolGap(slot);
+        trace?.settleToolCall(slot);
         throw cause;
       }
-      if (input === undefined) trace?.finishToolGap(slot);
-      else trace?.completeToolCall(slot, { tool: call.name, mutates: call.mutates, input, output: value });
+      if (slot !== undefined && input !== undefined) {
+        const output = canonicalToolOutput(value, redact);
+        trace?.settleToolCall(
+          slot,
+          output === undefined ? undefined : { tool: call.name, mutates: call.mutates, input, output: output.json, outputDigest: output.digest },
+        );
+      }
       if (call.mutates) {
         this.armAfter('tool');
         await this.notify('tool', (fields) => ({ ...fields, action: `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`, summary: `ran ${call.name}` }));

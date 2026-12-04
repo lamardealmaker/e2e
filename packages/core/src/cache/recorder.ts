@@ -21,7 +21,6 @@ import type { RedactedNode } from '../agent/observation.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
 import type { JsonValue } from '../types.ts';
 import { isRelocatableDescriptor } from './relocate.ts';
-import { canonicalToolOutput, sanitizeToolInput } from './tool-template.ts';
 import {
   DESCRIPTOR_FIELDS,
   MAX_TRACE_ACTIONS,
@@ -41,7 +40,7 @@ import {
   type TraceTargetDescriptor,
 } from './trace.ts';
 import { readRecordedModel } from './trace-fields.ts';
-import { sha256Hex } from '../internal/ids.ts';
+import { canonicalJson, sha256Hex } from '../internal/ids.ts';
 import { bound, boundIsAmbiguous } from '../internal/text.ts';
 
 /** The summary a run-time value gap records; the prose a project-tool gap would carry for a tool of that name. */
@@ -55,11 +54,27 @@ export interface TraceRecorderOptions {
   readonly maxActions?: number;
 }
 
+/** A project-tool call that ran, its name, input, and output already checked to be plain, secret-free JSON. */
+export type CompletedToolCall = {
+  readonly tool: string;
+  readonly mutates: boolean;
+  readonly input: JsonValue;
+  readonly output: JsonValue;
+  readonly outputDigest: string;
+};
+
+/**
+ * A project-tool call in flight: the gap recorded for it, which the call
+ * upgrades in place when it settles. The entry itself is the handle, so a
+ * `gapFrom` that drops it leaves nothing for the call to overwrite.
+ */
+export type ToolSlot = { readonly gap: RecordedAction };
+
 export class TraceRecorder {
   private readonly actions: RecordedAction[] = [];
-  private readonly toolOutputs = new Map<number, JsonValue>();
-  /** `tool` entries of project-tool calls still running, which are not gaps yet; see `reserveToolGap`. */
-  private readonly pendingToolSlots = new Set<number>();
+  private readonly toolOutputs = new Map<RecordedAction, JsonValue>();
+  /** `tool` entries of project-tool calls still running, which are not gaps yet; see `beginToolCall`. */
+  private readonly pendingTools = new Set<RecordedAction>();
   private truncated = false;
   private readonly redact: (text: string) => string;
   private readonly redactCut: (text: string) => string;
@@ -101,63 +116,62 @@ export class TraceRecorder {
   }
 
   /**
-   * Reserves a slot in the recording for an in-flight project-tool call. It
-   * is stored as a `tool` gap so a throw or an uncacheable result fails
-   * closed, but while the call runs it does not count as a gap: a read-only
-   * call in flight must not stop `gapFrom` or the action cap from seeing the
-   * actions around it. `completeToolCall` upgrades it to a replayable
-   * `callTool`, and `finishToolGap` leaves it a gap.
+   * Records a project-tool call that has started. It is stored as a `tool`
+   * gap so a throw or an uncacheable result fails closed, but while the call
+   * runs it does not count as a gap: a read-only call in flight must not stop
+   * `gapFrom` or the action cap from seeing the actions around it. Returns
+   * undefined when the cap dropped it.
    */
-  reserveToolGap(toolName: string): number | undefined {
+  beginToolCall(toolName: string): ToolSlot | undefined {
     const before = this.actions.length;
     this.recordGap(toolName);
-    if (this.actions.length === before) return undefined;
-    this.pendingToolSlots.add(before);
-    return before;
-  }
-
-  /** Ends a reserved slot as a replay-ending gap, for a call that threw or whose input cannot be stored. */
-  finishToolGap(index: number | undefined): void {
-    if (index !== undefined) this.pendingToolSlots.delete(index);
+    const gap = this.actions[before];
+    if (gap === undefined) return undefined;
+    this.pendingTools.add(gap);
+    return { gap };
   }
 
   /**
-   * Upgrades a reserved `tool` gap to a replayable `callTool` when its name,
-   * input, and output are all secret-free, bounded JSON. Leaves the gap
-   * otherwise so secrets and unserializable results never enter the trace.
+   * Ends a started call: upgraded in place to a replayable `callTool` when
+   * `completed` is given, else left the replay-ending gap it was recorded as.
    */
-  completeToolCall(
-    index: number | undefined,
-    call: { readonly tool: string; readonly mutates: boolean; readonly input: JsonValue; readonly output: unknown },
-  ): void {
-    if (index === undefined || !this.pendingToolSlots.delete(index)) return;
-    const existing = this.actions[index];
-    if (existing?.name !== 'tool') return;
-    if (this.redact(call.tool) !== call.tool) return;
-    const input = sanitizeToolInput(call.input, this.redact);
-    const output = canonicalToolOutput(call.output, this.redact);
-    if (input === undefined || output === undefined) return;
-    this.actions[index] = {
-      name: 'callTool',
-      summary: existing.summary,
-      tool: call.tool,
-      mutates: call.mutates,
-      input,
-      outputDigest: output.digest,
-    };
-    this.toolOutputs.set(index, output.json);
+  settleToolCall(slot: ToolSlot | undefined, completed?: CompletedToolCall): void {
+    if (slot === undefined || !this.pendingTools.delete(slot.gap) || completed === undefined) return;
+    const index = this.actions.indexOf(slot.gap);
+    if (index === -1) return;
+    const { output, ...call } = completed;
+    const action: RecordedAction = { name: 'callTool', summary: slot.gap.summary, ...call };
+    this.actions[index] = action;
+    this.toolOutputs.set(action, output);
     this.lastActionAt = Date.now();
   }
 
-  /** Records one completed replayable project-tool call directly (used when replay commits a read-only call). */
-  recordToolCall(call: { readonly tool: string; readonly mutates: boolean; readonly input: JsonValue; readonly output: unknown }): void {
-    const slot = this.reserveToolGap(call.tool);
-    this.completeToolCall(slot, call);
+  /**
+   * Records a call a replay ran and continued past, as the replay already
+   * normalized it. Its name and input came from the stored entry, so they are
+   * checked against this run's secrets, which may not be the recording's.
+   */
+  recordCanonicalToolCall(completed: CompletedToolCall): void {
+    const { output, ...call } = completed;
+    const input = canonicalJson(call.input);
+    if (this.redact(call.tool) !== call.tool || this.redact(input) !== input) {
+      this.recordGap(call.tool);
+      return;
+    }
+    const action: RecordedAction = { name: 'callTool', summary: bound(`tool ${call.tool}`, MAX_TRACE_SUMMARY_CHARS), ...call };
+    this.push(action);
+    if (this.actions.includes(action)) this.toolOutputs.set(action, output);
+    this.lastActionAt = Date.now();
   }
 
-  /** Recorded canonical JSON outputs of completed `callTool` actions, keyed by their index in `actions`. */
+  /** Recorded canonical JSON outputs of `callTool` actions, keyed by their index in the recording. */
   recordedToolOutputs(): ReadonlyMap<number, JsonValue> {
-    return this.toolOutputs;
+    const outputs = new Map<number, JsonValue>();
+    this.actions.forEach((action, index) => {
+      const output = this.toolOutputs.get(action);
+      if (output !== undefined) outputs.set(index, output);
+    });
+    return outputs;
   }
 
   /**
@@ -186,17 +200,11 @@ export class TraceRecorder {
     if (this.truncated || index < 0 || index >= this.actions.length) return;
     // The piece at `index` is itself a gap — a one-time-code field records each
     // fill as its own gap — so the run is already gaps, not the code: leave them.
-    if (this.isGap(index)) return;
+    if (this.isGap(this.actions[index])) return;
     // An earlier gap already ends replay before these pieces, so they never
     // replay: drop them without a new gap rather than keep the code as `type`.
-    const handedOff = this.actions.slice(0, index).some((_action, earlier) => this.isGap(earlier));
+    const handedOff = this.actions.slice(0, index).some((action) => this.isGap(action));
     this.actions.length = index;
-    for (const key of this.toolOutputs.keys()) {
-      if (key >= index) this.toolOutputs.delete(key);
-    }
-    for (const slot of this.pendingToolSlots) {
-      if (slot >= index) this.pendingToolSlots.delete(slot);
-    }
     if (!handedOff) this.recordDerivedGap(reason);
   }
 
@@ -388,15 +396,15 @@ export class TraceRecorder {
     if (this.actions.length >= this.maxActions) {
       // An earlier gap already ends replay, so extra actions past the cap do
       // not invalidate the replayable prefix.
-      if (!this.actions.some((_entry, index) => this.isGap(index))) this.truncated = true;
+      if (!this.actions.some((entry) => this.isGap(entry))) this.truncated = true;
       return;
     }
     this.actions.push(action);
   }
 
-  /** Whether the entry at `index` ends replay: a `tool` gap whose call is not still running. */
-  private isGap(index: number): boolean {
-    return this.actions[index]?.name === 'tool' && !this.pendingToolSlots.has(index);
+  /** Whether `action` ends replay: a `tool` gap whose call is not still running. */
+  private isGap(action: RecordedAction | undefined): boolean {
+    return action?.name === 'tool' && !this.pendingTools.has(action);
   }
 }
 

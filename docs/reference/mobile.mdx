@@ -1128,15 +1128,14 @@ tools: mobileTools(iphone, pixel),
 
 - It takes at least one engine. Pass all device engines in one call; the
   tools use the current attempt's engine.
-- A cache replay on the built-in agent runs each tool again with its recorded
-  input. It hands the step to the agent when the tool fails or returns
-  something else. With a custom `executor`, a tool call ends the replay.
+- A cached run calls these tools again, as it does any
+  [project tool](/tools#cached-runs).
 
-| Tool | Replay | Purpose |
-| --- | --- | --- |
-| `open_app` | runs again | Bring an app to the foreground by id, optionally relaunched. Without an id it returns to the target's app. A link is refused, as it is for `device.openApp`. |
-| `swipe` | runs again | Free-form swipe between two points in logical pixels. |
-| `alert` | runs again | Accept or dismiss a system alert whose buttons are not listed on screen; tap a listed button instead. |
+| Tool | Purpose |
+| --- | --- |
+| `open_app` | Bring an app to the foreground by id, optionally relaunched. Without an id it returns to the target's app. A link is refused, as it is for `device.openApp`. |
+| `swipe` | Free-form swipe between two points in logical pixels. |
+| `alert` | Accept or dismiss a system alert whose buttons are not listed on screen; tap a listed button instead. |
 
 `tvTools(...engines)` adds the TV remote for engines that drive an Android TV
 or an Apple TV. It is a pack of its own, so a config with no TV offers no
@@ -1150,9 +1149,9 @@ Tools are offered by platform. When a phone target shares the TV's platform,
 put `tvTools` on a [named agent](/reference/config#agents) and select it on
 the TV tests.
 
-| Tool | Replay | Purpose |
-| --- | --- | --- |
-| `tv_remote` | runs again | Press a [remote button](#pressremote) by `key`, up to 20 `times` in one call. |
+| Tool | Purpose |
+| --- | --- |
+| `tv_remote` | Press a [remote button](#pressremote) by `key`, up to 20 `times` in one call. |
 
 `foldTools(...engines)` adds the hinge for engines that drive a foldable: the
 iPhone Duo simulator or a foldable Android emulator. With it in the agent's
@@ -1171,9 +1170,9 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
   to the next test. Fold back in `afterEach`, as for
   [`device.fold`](#fold).
 
-| Tool | Replay | Purpose |
-| --- | --- | --- |
-| `fold` | runs again | Put the device in a hinge [`pose`](#fold): `closed`, `half-open`, or `open`. A device without a hinge fails with `UNSUPPORTED_CAPABILITY`. |
+| Tool | Purpose |
+| --- | --- |
+| `fold` | Put the device in a hinge [`pose`](#fold): `closed`, `half-open`, or `open`. A device without a hinge fails with `UNSUPPORTED_CAPABILITY`. |
 
 | Throws | When |
 | --- | --- |
@@ -1244,8 +1243,7 @@ tools: { ...mobileTools(iphone, pixel), mobileData },
 - Spread `selection` into a call so it reaches the worker's device even
   before the session has an app open, as the engine's own calls do.
 - Client calls are not steps: the report shows the tool call, not what the
-  client did. During cache replay, a project tool runs again with its recorded
-  input and hands off to the agent if its output changes unexpectedly.
+  client did.
 - Client calls skip e2e's guards, as with `unstable_raw`. A snapshot or
   screenshot a tool returns is not redacted or masked, even after a secret
   fill, nothing waits for the screen to settle after a call, and a tool
@@ -1359,8 +1357,6 @@ await screen.getByText('General').tap();
 await agent.act('Open About and read the iOS version');
 ```
 
-- Project-tool calls such as `open_app` replay with their recorded input when
-  their output stays unchanged, and hand off to the agent otherwise.
 - Declare `app.bundleId` and call `app.open()` first, so steps start on the
   same screen.
 - Switch apps through the `device` fixture between steps rather than inside

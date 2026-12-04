@@ -26,9 +26,10 @@ import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { defineService } from '../../src/index.ts';
 import type { AgentToolEntry, CommandConfig, E2EConfig, RunEvent, Service } from '../../src/index.ts';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
-import { installFakeLoopModel, type LoopResponder } from '../helpers/fake-loop-model.ts';
+import { installFakeLoopModel, nodeIdFor, type LoopResponder } from '../helpers/fake-loop-model.ts';
 import { freePort } from '../helpers/free-port.ts';
 import { credentials, hostHarness, secrets } from '../helpers/open-host.ts';
+import type { ScriptedNode } from '../helpers/scripted-scene.ts';
 import { createProject, listProject, runExisting, runExistingWithConfigFile, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
 
 const resolveModule = new URL('../../dist/config/resolve-run.js', import.meta.url).href;
@@ -1649,6 +1650,67 @@ test('reads each type', async ({ services }) => {
     expect(runErrors(outcome)).toEqual([]);
     expect(outcome.results.map((result) => result.status)).toEqual(['passed']);
     expect(eventLines(project)).toEqual(['start alpha', 'alpha record from the agent', 'stop alpha']);
+  });
+
+  it('replays an agent step whose tool reads a service with no model calls on the next run', async () => {
+    const project = createProject({
+      'tests/cart.e2e.ts': `import { expect, test } from 'e2e';
+test('adds to the cart', async ({ app, agent, screen }) => {
+  await app.open();
+  await agent.act('record the cart and add to it');
+  await expect(screen.getByRole('status')).toHaveText('1 item');
+});
+`,
+    });
+
+    projects.push(project);
+
+    const recorded: string[] = [];
+    let modelCalls = 0;
+    const model = installFakeLoopModel((call) => {
+      modelCalls += 1;
+
+      if (call.toolResults.length === 0) {
+        return [{ toolName: 'record', input: { what: 'cart' } }];
+      }
+
+      if (call.toolResults.length === 1) {
+        return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Add to cart"/) } }];
+      }
+
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'added' } }];
+    });
+    const cart = (): ScriptedNode[] => {
+      const status: ScriptedNode = { id: 'status', role: 'status', name: 'Cart', text: 'Empty' };
+
+      return [{ id: 'add', role: 'button', name: 'Add to cart', on: () => { status.text = '1 item'; } }, status];
+    };
+    const alpha = defineService({
+      async *start() {
+        yield {
+          url: 'http://alpha.test',
+          record: (what: string) => {
+            recorded.push(what);
+
+            return what.length;
+          },
+        };
+      },
+    });
+    const config: Partial<E2EConfig> = {
+      cache: 'read-write',
+      services: { alpha },
+      targets: [{ name: 'fake', engine: createFakeEngine({ scene: cart }).engine, app: FAKE_APP }],
+      agents: { default: { model, tools: { record: recordTool } } },
+    };
+
+    const first = await runExisting(project, { config });
+    const callsAfterFirst = modelCalls;
+    const second = await runExisting(project, { config });
+
+    expect([first, second].map((outcome) => outcome.results.map((result) => result.status))).toEqual([['passed'], ['passed']]);
+    expect(modelCalls).toBe(callsAfterFirst);
+    expect(recorded).toEqual(['cart', 'cart']);
   });
 
   it.each([

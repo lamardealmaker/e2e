@@ -334,10 +334,6 @@ function readRecordedAction(document: unknown): RecordedAction | undefined {
         return undefined;
       }
       const boundRaw = raw['boundPaths'];
-      const maskedOutputDigest = raw['maskedOutputDigest'];
-      // Bound paths are checked through the masked digest: one without the other replays unchecked fields.
-      if ((boundRaw === undefined) !== (maskedOutputDigest === undefined)) return undefined;
-      if (maskedOutputDigest !== undefined && (typeof maskedOutputDigest !== 'string' || !SHA256_HEX.test(maskedOutputDigest))) return undefined;
       let boundPaths: string[] | undefined;
       if (boundRaw !== undefined) {
         if (!Array.isArray(boundRaw) || boundRaw.length === 0 || boundRaw.length > MAX_TRACE_BOUND_PATHS) return undefined;
@@ -354,7 +350,7 @@ function readRecordedAction(document: unknown): RecordedAction | undefined {
         mutates,
         input,
         outputDigest,
-        ...(boundPaths === undefined || typeof maskedOutputDigest !== 'string' ? {} : { boundPaths, maskedOutputDigest }),
+        ...(boundPaths === undefined ? {} : { boundPaths }),
       };
     }
     default:

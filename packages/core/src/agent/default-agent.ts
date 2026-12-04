@@ -19,7 +19,8 @@ import { grammarTools } from './primitives.ts';
 import { ScreenPresenter } from './screen-update.ts';
 import { compactScreenHistory, compactScreenshotHistory } from './transcript-compaction.ts';
 import { createToolLoopExecutor, type ToolLoopHelpers } from './tool-loop.ts';
-import { toolAppliesTo, withToolContext } from './tool.ts';
+import { executeProjectTool, toolAppliesTo } from './tool.ts';
+import { runProjectTool } from './step-execution.ts';
 import { boundToolOutput } from './tool-output.ts';
 import type { AgentTool } from '../types.ts';
 
@@ -245,28 +246,13 @@ export function createProjectTools(
     // A tool scoped to other platforms is not offered, so the model never
     // learns a verb the surface cannot honor.
     if (!toolAppliesTo(defined, context.target.platform)) continue;
-    // Config resolution admitted only defineTool values with an execute function.
-    const tool = defined.tool as Tool;
-    const execute = tool.execute!.bind(tool);
     const mutates = defined.annotations.mutates;
     if (context.step.kind === 'assert' && mutates) continue;
     wrapped[name] = {
-      ...tool,
-      execute: async (input: never, executionOptions: ToolExecutionOptions<unknown>) => {
-        const result: unknown = await context.budgets.runTool({ name, mutates, input }, async () =>
-          execute(input, withToolContext(executionOptions, {
-            observe: (options) => {
-              if (mutates) {
-                throw new AgentError('POLICY_DENIED', 'only read-only tools may request observations; observe in a separate tool call');
-              }
-              return context.observe(options);
-            },
-            attachScreenshot: (pixels, label) => context.attachScreenshot(pixels, label),
-            read: (target, options) => {
-              if (mutates) throw new AgentError('POLICY_DENIED', 'only read-only tools may read node properties');
-              return context.read(target, options);
-            },
-          })),
+      ...(defined.tool as Tool),
+      execute: async (input: unknown, executionOptions: ToolExecutionOptions<unknown>) => {
+        const result: unknown = await runProjectTool(context.budgets, { name, mutates, input }, async () =>
+          executeProjectTool(defined, input, executionOptions, context),
         );
         // Redact before cutting text so the cut cannot retain a secret prefix.
         const redacted = redactToolResult(context, result);

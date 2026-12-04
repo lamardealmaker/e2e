@@ -175,20 +175,16 @@ describe('trace-1 entry', () => {
 });
 
 describe('trace-1 callTool entry', () => {
-  const digest = 'a'.repeat(64);
-  const masked = 'b'.repeat(64);
   const boundCall: RecordedAction = {
     name: 'callTool',
     summary: 'tool read_inbox',
     tool: 'read_inbox',
     mutates: false,
     input: { to: 'ada@test' },
-    outputDigest: digest,
+    outputDigest: 'a'.repeat(64),
     boundPaths: ['/code'],
-    maskedOutputDigest: masked,
   };
   const typeCode: RecordedAction = { name: 'type', summary: 'type code', target: { role: 'textbox', name: 'Code' }, value: '{{tool:0:/code}}' };
-  const { boundPaths: _paths, maskedOutputDigest: _masked, ...plainCall } = boundCall;
 
   it('reads a bound call whose output path a later action uses', () => {
     expect(entryOf(trace({ actions: [boundCall, typeCode] })).payload.actions[0]).toEqual(boundCall);
@@ -196,8 +192,6 @@ describe('trace-1 callTool entry', () => {
   });
 
   const rejected: [string, RecordedAction[]][] = [
-    ['bound paths without a masked digest', [{ ...plainCall, boundPaths: ['/code'] }, typeCode]],
-    ['a masked digest without bound paths', [{ ...plainCall, maskedOutputDigest: masked }, tap]],
     ['a bound path no later action reads', [boundCall, tap]],
     ['a bound path only a summary reads', [boundCall, { ...tap, summary: 'tap {{tool:0:/code}}' }]],
     ['a bound path read only before the call', [{ ...typeCode, value: '{{tool:1:/code}}' }, boundCall]],

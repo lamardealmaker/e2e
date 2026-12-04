@@ -115,7 +115,6 @@ function makeSession(cache: AgentCacheContext, host: StepCacheHost, overrides: P
     agent: { name: 'default', context: undefined },
     redact: (text) => text,
     redactCut: (text) => text,
-    maxActions: 25,
     stepIndex: 1,
     ...overrides,
   });

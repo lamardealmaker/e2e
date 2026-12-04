@@ -2,6 +2,7 @@
 
 import type { Tool, ToolExecutionOptions } from 'ai';
 import type { StepExecutorContext } from './executor.ts';
+import type { AgentTool } from '../types.ts';
 import { TestError } from '../internal/errors.ts';
 import { AgentError } from './error.ts';
 
@@ -100,4 +101,33 @@ const TOOL_CONTEXT = Symbol.for('e2e.tool-context.v1');
 /** Carries harness capabilities alongside SDK options without replacing the project's SDK context. */
 export function withToolContext(options: ToolExecutionOptions<unknown>, context: ToolContext): ToolExecutionOptions<unknown> {
   return Object.assign({}, options, { [TOOL_CONTEXT]: context });
+}
+
+/**
+ * Runs a project tool's `execute` with the step's tool context, as the model
+ * loop and a trace replay both do. A mutating tool may neither observe nor
+ * read node properties.
+ */
+export function executeProjectTool(
+  defined: AgentTool,
+  input: unknown,
+  options: ToolExecutionOptions<unknown>,
+  context: ToolContext,
+): unknown {
+  const { mutates } = defined.annotations;
+  // Config resolution admitted only `defineTool` values, whose tool has an execute function.
+  const tool = defined.tool as Tool;
+  return tool.execute!(input as never, withToolContext(options, {
+    observe: (observeOptions) => {
+      if (mutates) {
+        throw new AgentError('POLICY_DENIED', 'only read-only tools may request observations; observe in a separate tool call');
+      }
+      return context.observe(observeOptions);
+    },
+    attachScreenshot: (pixels, label) => context.attachScreenshot(pixels, label),
+    read: (target, readOptions) => {
+      if (mutates) throw new AgentError('POLICY_DENIED', 'only read-only tools may read node properties');
+      return context.read(target, readOptions);
+    },
+  }));
 }

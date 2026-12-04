@@ -67,17 +67,24 @@ with a custom `executor`.
 | `mutates: false` | Read-only. Runs without an action slot and may observe the screen or read node properties. |
 | `platforms: ['ios', 'android']` | Offers the tool only on those platforms. Omit it to offer the tool on every target. |
 
-A step that calls a project tool can replay from the [cache](/cache#limits-and-gaps)
-with no model calls. Replay runs the tool again with its recorded input and
-continues when the output is the same, or when only the fields later actions
-used have changed (such as a `{ code }` typed into a verification field).
-Otherwise replay stops there and hands the rest of the step to the agent.
+## Cached runs
 
-- Replay checks the recorded input against `inputSchema`. A `jsonSchema()`
-  schema needs a `validate` function, or replay stops at the call.
-- If a mutating tool throws during replay, the agent is told the call may have
-  taken effect, and checks before it acts again.
-- With a custom `executor`, a tool call ends the replay.
+A step that calls a project tool can replay from the
+[cache](/cache#limits-and-gaps) without calling the model. The cached run
+calls each tool again with the input the model gave it, so a tool must be
+safe to run again.
+
+- The cached run goes on when the tool returns what it returned before, or
+  when only the values later actions used have changed, such as a `{ code }`
+  typed into a verification field. Any other change hands the rest of the
+  step to the agent. A timestamp or a request ID in the output changes on
+  every run, so leave it out.
+- The output must be plain JSON: objects, arrays, strings, finite numbers,
+  booleans, and `null`. The input must be plain JSON of at most 16 KB.
+  Otherwise the cached run stops at the call.
+- The cached run checks the input against `inputSchema` first. Give a
+  `jsonSchema()` schema a `validate` function, or the cached run stops at the
+  call.
 
 ## Use a service from a tool
 

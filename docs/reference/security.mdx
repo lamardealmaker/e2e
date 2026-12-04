@@ -391,8 +391,8 @@ Cache entries replay actions without a model and aren't signed.
 | Validation | Every entry is validated before use. An invalid entry is a miss. |
 | File name | A hash of the expected key. A file larger than 1 MiB is refused. |
 | Key | Holds the agent's context only as a hash of its redacted text. |
-| Contents | Actions and a redacted summary. Replay runs only the actions. Other typed values are stored verbatim. A [project tool](/tools) call stores the tool's name and input, digests of its output, and the output fields later actions use. The output itself is not stored. A call whose name, input, or output holds a secret is stored as a gap. |
-| Project tools | Replay runs the configured tool again, with the recorded input checked against the tool's `inputSchema`. A change in an output field no later action uses, an input the schema rejects, or a missing tool hands the step to the agent. |
+| Contents | Actions and a redacted summary. Replay runs only the actions. Other typed values are stored verbatim. A [project tool](/tools) call stores the tool's name and input, a digest of its output, and the field paths later actions read. The output itself is not stored, but a non-secret value from it can appear in the text of a later action or a summary. A call whose name, input, or output holds a secret is stored as a gap. |
+| Project tools | Replay calls only a tool the agent's config still defines, with the same `mutates`, and checks the stored input against its `inputSchema` before `execute` runs. A schema with no runtime validator, or an input it rejects or changes, hands the step to the agent. |
 | Secret fills | Store a name and authorize the fill again on replay. |
 | Agent | An entry recorded by one agent never replays for another. |
 | Start screen | An entry that doesn't start with a navigation replays only on the route where it was recorded: the same path and query, with generated ids ignored. A route on the app's own origin matches on any deployment that shares `app.identity`. A route on another origin keeps that origin. See [Caching](/cache). |

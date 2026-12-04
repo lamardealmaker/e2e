@@ -1,5 +1,5 @@
 import { ActionDispatcher, type ActionDispatcherOptions } from './action-dispatcher.ts';
-import type { StepExecutorContext } from './executor.ts';
+import type { ExecutorBudgets, StepExecutorContext } from './executor.ts';
 import type { AgentContext } from './invocation.ts';
 import { tokenUpperBound } from './model/adapter.ts';
 import { ObservationFeed, type ObservationFeedOptions } from './observation-feed.ts';
@@ -13,6 +13,27 @@ type StepExecutionOptions = {
 };
 
 export type StepExecutionBindings = Pick<StepExecutorContext, 'budgets' | 'observe' | 'read' | 'actions'>;
+
+/**
+ * The dispatcher behind each step's budgets. The public `runTool` takes no
+ * input, so an executor's contract stays as it was; the built-in agent's
+ * project tools hand the input replay needs through `runProjectTool`.
+ */
+const dispatchers = new WeakMap<ExecutorBudgets, ActionDispatcher>();
+
+/**
+ * Runs a project tool through `budgets.runTool`, recording its `input` so a
+ * trace replay can run it again. Budgets this module did not build run the
+ * call without it, which records a replay-ending gap.
+ */
+export function runProjectTool<T>(
+  budgets: ExecutorBudgets,
+  call: { readonly name: string; readonly mutates: boolean; readonly input: unknown },
+  body: () => Promise<T>,
+): Promise<T> {
+  const dispatcher = dispatchers.get(budgets);
+  return dispatcher === undefined ? budgets.runTool({ name: call.name, mutates: call.mutates }, body) : dispatcher.runTool(call, body);
+}
 
 export type StepExecution = {
   accounting: StepAccounting;
@@ -38,11 +59,12 @@ export function createStepExecution(runtime: AgentContext, options: StepExecutio
       actionsUsed: () => accounting.metrics.actionSteps,
       remainingMs: () => accounting.remainingMs(),
       recordModelCall: (usage) => accounting.recordModelCall(usage),
-      runTool: (call, body) => dispatcher.runTool(call, body),
+      runTool: (call, body) => dispatcher.runTool({ name: call.name, mutates: call.mutates }, body),
     },
     observe: (observeOptions) => feed.observe(observeOptions),
     read: (target, readOptions) => feed.read(target, readOptions),
     actions: dispatcher.actions,
   };
+  dispatchers.set(bindings.budgets, dispatcher);
   return { accounting, feed, bindings };
 }

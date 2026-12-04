@@ -128,11 +128,13 @@ export function createAgent(session: Session, options: CreateAgentOptions): Cach
   const cacheConfig = cache === undefined ? undefined : resolveAgentCache(cache, config.projectRoot);
   // A missing model fails the first call that needs one, as `MODEL_UNAVAILABLE`, never the construction.
   const models = new WorkerModels(() => undefined);
-  const tools = resolved.executor === undefined ? () => resolveAgentTools(resolved.tools, {}, 'createAgent') : undefined;
+  // One object for both, so `resolveAgentTools` resolves the tools once for the model loop and replay.
+  const services = {};
+  const tools = resolved.executor === undefined ? () => resolveAgentTools(resolved.tools, services, 'createAgent') : undefined;
   const selection: AgentSelection = {
     name: AGENT_NAME,
     config: resolved,
-    executor: resolved.executor ?? lazyBuiltInAgent(resolved, {}, 'createAgent'),
+    executor: resolved.executor ?? lazyBuiltInAgent(resolved, services, 'createAgent'),
     customExecutor: resolved.executor !== undefined,
     judge: lazily(() => models.judge(resolved, AGENT_NAME, attempt.agentRuntime.attempt)),
     agentContext: resolved.context,

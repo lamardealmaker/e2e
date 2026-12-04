@@ -131,15 +131,9 @@ function flowOf(trace: ActionTrace): string {
   return canonicalJson({
     ...flow,
     actions: actions.map((action) => {
-      if (action.name === 'tool') {
-        const { derived: _derived, ...gap } = action;
-        return gap;
-      }
-      if (action.name === 'callTool' && action.boundPaths !== undefined && action.boundPaths.length > 0) {
-        const { outputDigest: _digest, ...dynamic } = action;
-        return dynamic;
-      }
-      return action;
+      if (action.name !== 'tool') return action;
+      const { derived: _derived, ...gap } = action;
+      return gap;
     }),
   });
 }

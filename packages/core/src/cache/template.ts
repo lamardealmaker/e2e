@@ -22,8 +22,8 @@
  * as a miss.
  */
 
-import { normalizeText } from '../internal/text.ts';
 import type { JsonValue } from '../types.ts';
+import { encodeSpelling, ENCODINGS, expandPlaceholders, placeholder, placeholderPrefix, replaceLiteralSegments } from './placeholder.ts';
 import { mapTraceText, type ActionTrace } from './trace.ts';
 
 /** One `unique()` param: its JSON Pointer in the params and this call's value. */
@@ -37,95 +37,26 @@ export function paramPointer(parent: string, key: string | number): string {
   return `${parent}/${typeof key === 'number' ? key : key.replaceAll('~', '~0').replaceAll('/', '~1')}`;
 }
 
-/**
- * Placeholder grammar: `{{param:<pointer>}}` for the value as given and
- * `{{param:<pointer>|<encoding>}}` for one of its other spellings, closed
- * by the first `}}`. Inside a pointer, `~2` spells a pipe and `~3` spells
- * a brace that would otherwise begin the closing delimiter.
- *
- * A value typed into a search box comes back in the address bar as
- * `?search=E2E+abc` or `/companies/E2E%20abc`; a recorded path that kept
- * either form literal would never match the next run's path. So each value
- * is looked for in its encoded forms too, and the placeholder says which
- * encoding to apply when it is filled.
- */
-const PLACEHOLDER_PREFIX = '{{param:';
-const PLACEHOLDER = /\{\{param:(.*?)\}\}/gsu;
-
-/**
- * How a value may be spelled in recorded text: as given, percent-encoded,
- * form-encoded with `+` for spaces, as the slug an app derives for a
- * record's path (`/companies/e2e-abc-company`), or on one line, the way the
- * screen and the end anchors show a multi-line value.
- */
-type Encoding = 'uri' | 'form' | 'slug' | 'flat';
-
-const ENCODERS: Readonly<Record<Encoding, (value: string) => string>> = {
-  uri: (value) => encodeURIComponent(value),
-  // What a form submission or `URLSearchParams` writes: `+` for a space, and
-  // `!'()~` percent-encoded too, which `encodeURIComponent` leaves alone.
-  form: (value) => new URLSearchParams([['v', value]]).toString().slice(2),
-  // Lowercase, letters and digits kept, every other run as one dash.
-  slug: (value) =>
-    value
-      .toLowerCase()
-      .replaceAll(/[^\p{L}\p{N}]+/gu, '-')
-      .replaceAll(/^-+|-+$/g, ''),
-  flat: normalizeText,
-};
-
-/** A value's encoded spelling, or undefined when it has none (an unpaired surrogate cannot be encoded). */
-function encode(encoding: Encoding, value: string): string | undefined {
-  try {
-    return ENCODERS[encoding](value);
-  } catch {
-    return undefined;
-  }
-}
-
-function placeholder(pointer: string, encoding?: Encoding): string {
-  return `${PLACEHOLDER_PREFIX}${spellPointer(pointer)}${encoding === undefined ? '' : `|${encoding}`}}}`;
-}
-
-/**
- * JSON Pointer already escapes literal tildes, leaving ~2 and ~3 available.
- * Preserve a single internal brace so existing unambiguous recordings still match.
- */
-function spellPointer(pointer: string): string {
-  return pointer.replaceAll('|', '~2').replaceAll(/\}(?=\}|$)/gu, '~3');
-}
-
-/** Decodes `spellPointer` back to the JSON Pointer. */
-function readPointer(spelled: string): string {
-  return spelled.replaceAll('~2', '|').replaceAll('~3', '}');
-}
-
-/** The pointer and encoding a placeholder names; undefined for an encoding this codec does not know. */
-function parsePlaceholder(inner: string): { readonly pointer: string; readonly encoding: Encoding | undefined } | undefined {
-  const bar = inner.lastIndexOf('|');
-  if (bar === -1) return { pointer: readPointer(inner), encoding: undefined };
-  const encoding = inner.slice(bar + 1);
-  return Object.hasOwn(ENCODERS, encoding) ? { pointer: readPointer(inner.slice(0, bar)), encoding: encoding as Encoding } : undefined;
-}
+const PLACEHOLDER_PREFIX = placeholderPrefix('param');
 
 /** One spelling of a template's value and the placeholder that stands for it. */
-interface Spelling {
+interface ParamSpelling {
   readonly text: string;
   readonly placeholder: string;
   readonly pointer: string;
 }
 
 /** Every distinct spelling of every template, longest text first so a longer value, or a longer encoding of one, is claimed whole. */
-function spellings(templates: readonly ParamTemplate[]): readonly Spelling[] {
-  const out: Spelling[] = [];
+function spellings(templates: readonly ParamTemplate[]): readonly ParamSpelling[] {
+  const out: ParamSpelling[] = [];
   for (const template of templates) {
     const seen = new Set<string>([template.value]);
-    out.push({ text: template.value, placeholder: placeholder(template.pointer), pointer: template.pointer });
-    for (const encoding of Object.keys(ENCODERS) as Encoding[]) {
-      const text = encode(encoding, template.value);
+    out.push({ text: template.value, placeholder: placeholder('param', template.pointer), pointer: template.pointer });
+    for (const encoding of ENCODINGS) {
+      const text = encodeSpelling(encoding, template.value);
       if (text === undefined || text === '' || seen.has(text)) continue;
       seen.add(text);
-      out.push({ text, placeholder: placeholder(template.pointer, encoding), pointer: template.pointer });
+      out.push({ text, placeholder: placeholder('param', template.pointer, encoding), pointer: template.pointer });
     }
   }
   return out.toSorted((a, b) => b.text.length - a.text.length || a.pointer.localeCompare(b.pointer) || a.placeholder.localeCompare(b.placeholder));
@@ -148,7 +79,7 @@ export function templateParams(
 ): Readonly<Record<string, JsonValue>> {
   const pointers = new Set(templates.map((template) => template.pointer));
   const walk = (value: JsonValue, pointer: string): JsonValue => {
-    if (pointers.has(pointer)) return placeholder(pointer);
+    if (pointers.has(pointer)) return placeholder('param', pointer);
     if (value === null || typeof value !== 'object') return value;
     if (isJsonArray(value)) return value.map((item, index) => walk(item, paramPointer(pointer, index)));
     return walkObject(value, pointer);
@@ -219,48 +150,17 @@ export function templatesCollide(params: Readonly<Record<string, JsonValue>> | u
  * written a moment earlier (a parameter named `name` whose value is `name`).
  */
 export function templateText(text: string, templates: readonly ParamTemplate[]): string {
-  type Segment = { readonly literal: boolean; readonly text: string };
-  let segments: Segment[] = [{ literal: true, text }];
-  for (const spelling of spellings(templates)) {
-    const next: Segment[] = [];
-    for (const segment of segments) {
-      if (!segment.literal || !segment.text.includes(spelling.text)) {
-        next.push(segment);
-        continue;
-      }
-      const parts = segment.text.split(spelling.text);
-      parts.forEach((part, index) => {
-        if (part !== '') next.push({ literal: true, text: part });
-        if (index < parts.length - 1) next.push({ literal: false, text: spelling.placeholder });
-      });
-    }
-    segments = next;
-  }
-  return segments.map((segment) => segment.text).join('');
+  return replaceLiteralSegments(text, spellings(templates));
 }
 
 /**
  * Fills every placeholder in `text` from `values` (pointer to value), in the
  * encoding the placeholder names, or returns undefined when one names a
- * parameter the call did not mark or an encoding this codec does not know.
+ * parameter the call did not mark or an encoding this codec does not know,
+ * or an opening is left that never closed.
  */
 export function expandText(text: string, values: ReadonlyMap<string, string>): string | undefined {
-  let missing = false;
-  const expanded = text.replace(PLACEHOLDER, (_match, inner: string) => {
-    const parsed = parsePlaceholder(inner);
-    const value = parsed === undefined ? undefined : values.get(parsed.pointer);
-    if (parsed === undefined || value === undefined) {
-      missing = true;
-      return '';
-    }
-    const filled = parsed.encoding === undefined ? value : encode(parsed.encoding, value);
-    if (filled === undefined) {
-      missing = true;
-      return '';
-    }
-    return filled;
-  });
-  return missing ? undefined : expanded;
+  return expandPlaceholders(text, 'param', values);
 }
 
 /**

@@ -19,11 +19,11 @@
 
 import type { Tool, ToolExecutionOptions } from 'ai';
 import { isFileApp } from '../config/app.ts';
-import { MAX_TRACE_ACTIONS } from '../cache/trace.ts';
-import { canonicalToolOutput } from '../cache/tool-template.ts';
+import { canonicalToolOutput, sameToolInput } from '../cache/tool-template.ts';
+import { isStandardSchema } from '../internal/standard-schema.ts';
 import { loadAiSdkIfInstalled } from './ai-sdk.ts';
 import { executorRedactors } from './redaction.ts';
-import { toolAppliesTo, withToolContext } from './tool.ts';
+import { executeProjectTool, toolAppliesTo } from './tool.ts';
 import type { StepTurn } from '../run/steps.ts';
 import { writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
@@ -44,7 +44,7 @@ import type { ObservationFeed } from './observation-feed.ts';
 import type { ObservedScreen, ReplayToolCall, ReplayToolResult } from './replay.ts';
 import { appLocation } from '../cache/route.ts';
 import type { StepAccounting } from './step-accounting.ts';
-import { createStepExecution, type StepExecutionBindings } from './step-execution.ts';
+import { createStepExecution, runProjectTool, type StepExecutionBindings } from './step-execution.ts';
 import { failedStepOutcome, StepTraceSession, type StepCacheHost, type StepOutcome } from './step-cache.ts';
 import type { ParamTemplate } from '../cache/template.ts';
 
@@ -229,6 +229,8 @@ class ActDispatch {
   private readonly stepIndex: number;
   private explanation: string | undefined;
   private transcript: string | undefined;
+  /** Project-tool calls a trace replay ran in this step, which number their call ids. */
+  private replayedTools = 0;
   private turns: StepTurn[] | undefined;
   private sdkModel: ModelInstance | undefined;
   private sdkModelResolved = false;
@@ -255,7 +257,6 @@ class ActDispatch {
       },
       actions: {
         readOnly: spec.kind === 'assert',
-        replayableTools: agent.tools !== undefined,
         instruction: spec.instruction,
         params: spec.params,
         secrets: spec.secrets,
@@ -291,7 +292,6 @@ class ActDispatch {
             agent: { name: agent.name, context: agent.agentContext },
             redact: runtime.redact,
             redactCut: runtime.redactCut,
-            maxActions: MAX_TRACE_ACTIONS,
             stepIndex,
           });
   }
@@ -527,76 +527,11 @@ class ActDispatch {
   /** The cache session's narrow view of this step. */
   private cacheHost(): StepCacheHost {
     const feed = this.feed;
-    let replayToolSeq = 0;
     return {
       get traceEligible() { return feed.traceEligible; },
       observe: async (mode) => screenOf(await this.feed.probe(mode), this.runtime.app.base?.origin),
       actions: this.bindings.actions,
-      ...(this.agent.tools === undefined
-        ? {}
-        : {
-            callTool: async (call: ReplayToolCall): Promise<ReplayToolResult> => {
-              const tools = this.agent.tools?.();
-              const defined = tools !== undefined && Object.hasOwn(tools, call.name) ? tools[call.name] : undefined;
-              if (
-                defined === undefined ||
-                !toolAppliesTo(defined, this.runtime.target.platform) ||
-                defined.annotations.mutates !== call.mutates
-              ) {
-                return { status: 'failed', why: `tool "${call.name}" is unavailable or changed` };
-              }
-              const tool = defined.tool as Tool;
-              if (typeof tool.execute !== 'function') {
-                return { status: 'failed', why: `tool "${call.name}" has no execute function` };
-              }
-              const validated = await validateReplayToolInput(tool.inputSchema, call.input);
-              if (!validated.ok) return { status: 'failed', why: validated.why };
-              replayToolSeq += 1;
-              const options: ToolExecutionOptions<unknown> = {
-                toolCallId: `replay-tool-${String(replayToolSeq)}`,
-                messages: [],
-                abortSignal: this.accounting.signal,
-                context: undefined,
-              };
-              const execute = tool.execute.bind(tool);
-              const { mutates } = defined.annotations;
-              let executed = false;
-              let rawResult: unknown;
-              try {
-                rawResult = await this.bindings.budgets.runTool(
-                  { name: call.name, mutates, input: validated.value },
-                  async () => {
-                    executed = true;
-                    return execute(validated.value as never, withToolContext(options, {
-                      observe: (observeOptions) => {
-                        if (mutates) {
-                          throw new AgentError('POLICY_DENIED', 'only read-only tools may request observations; observe in a separate tool call');
-                        }
-                        return this.bindings.observe(observeOptions);
-                      },
-                      attachScreenshot: (pixels, label) => this.attachScreenshot(pixels, label),
-                      read: (target, readOptions) => {
-                        if (mutates) throw new AgentError('POLICY_DENIED', 'only read-only tools may read node properties');
-                        return this.bindings.read(target, readOptions);
-                      },
-                    }));
-                  },
-                );
-              } catch (cause) {
-                // A throw before `execute` ran (budget, policy) is the replay's
-                // to classify. Once a mutating tool ran, what it changed before
-                // it threw is unknown, so the hand-off must verify (spec 09).
-                if (!executed || isRuntimeHardStop(cause) || this.accounting.signal.aborted) throw cause;
-                return { status: 'failed', why: `tool "${call.name}" threw`, ...(mutates ? { uncertain: true as const } : {}) };
-              }
-              const canonical = canonicalToolOutput(rawResult, this.runtime.redact);
-              if (canonical === undefined) return { status: 'gap', why: 'tool output cannot be cached' };
-              return { status: 'ok', output: canonical.json, outputDigest: canonical.digest };
-            },
-            commitReplayedTool: (call) => {
-              this.stepCache?.recordToolCall(call);
-            },
-          }),
+      ...(this.agent.tools === undefined ? {} : { callTool: (call: ReplayToolCall) => this.replayTool(call) }),
       signal: this.accounting.signal,
       remainingMs: () => this.accounting.remainingMs(),
       replaying: (active) => {
@@ -604,6 +539,49 @@ class ActDispatch {
         this.accounting.replaying(active);
       },
     };
+  }
+
+  /** Runs one recorded project-tool call again for a trace replay, under the step's accounting. */
+  private async replayTool(call: ReplayToolCall): Promise<ReplayToolResult> {
+    const tools = this.agent.tools?.();
+    const defined = tools !== undefined && Object.hasOwn(tools, call.name) ? tools[call.name] : undefined;
+    if (defined === undefined || !toolAppliesTo(defined, this.runtime.target.platform) || defined.annotations.mutates !== call.mutates) {
+      return { status: 'failed', why: `tool "${call.name}" is unavailable or changed` };
+    }
+    const validated = await validateReplayToolInput((defined.tool as Tool).inputSchema, call.input);
+    if (!validated.ok) return { status: 'failed', why: validated.why };
+    // The recorded input is what the schema already produced; a schema that
+    // transforms it would hand `execute` a value the recording never used.
+    if (!sameToolInput(validated.value, call.input)) return { status: 'gap', why: 'tool inputSchema transforms its input', ran: false };
+    this.replayedTools += 1;
+    const options: ToolExecutionOptions<unknown> = {
+      toolCallId: `replay-tool-${String(this.replayedTools)}`,
+      messages: [],
+      abortSignal: this.accounting.signal,
+      context: undefined,
+    };
+    const { mutates } = defined.annotations;
+    const context = {
+      observe: this.bindings.observe,
+      read: this.bindings.read,
+      attachScreenshot: (pixels: ExecutorPixels, label: string) => this.attachScreenshot(pixels, label),
+    };
+    let executed = false;
+    let output: unknown;
+    try {
+      output = await runProjectTool(this.bindings.budgets, { name: call.name, mutates, input: call.input }, async () => {
+        executed = true;
+        return executeProjectTool(defined, call.input, options, context);
+      });
+    } catch (cause) {
+      // A throw before `execute` ran (budget, policy) is the replay's to
+      // classify. Once a mutating tool ran, what it changed before it threw
+      // is unknown, so the hand-off must verify (spec 09).
+      if (!executed || isRuntimeHardStop(cause) || this.accounting.signal.aborted) throw cause;
+      return { status: 'failed', why: `tool "${call.name}" threw`, ...(mutates ? { uncertain: true as const } : {}) };
+    }
+    const canonical = canonicalToolOutput(output, this.runtime.redact);
+    return canonical === undefined ? { status: 'gap', why: 'tool output cannot be cached', ran: true } : { status: 'ok', output: canonical.json };
   }
 
   private invented(code: AgentErrorCode, cause?: AgentError): AgentError {
@@ -662,19 +640,6 @@ function screenOf(observation: AgentObservation, appOrigin: string | undefined):
   return observation.kind === 'semantic'
     ? { ...metadata, kind: 'semantic', nodes: observation.nodes }
     : { ...metadata, kind: 'pixels' };
-}
-
-/** Standard Schema v1 shape used by Zod v4 and other validators without loading the AI SDK. */
-interface StandardSchema {
-  readonly '~standard': {
-    validate(value: unknown): Promise<{ value?: unknown; issues?: readonly unknown[] }> | { value?: unknown; issues?: readonly unknown[] };
-  };
-}
-
-function isStandardSchema(value: unknown): value is StandardSchema {
-  if (typeof value !== 'object' || value === null || !('~standard' in value)) return false;
-  const standard = (value as { '~standard'?: unknown })['~standard'];
-  return typeof standard === 'object' && standard !== null && typeof (standard as { validate?: unknown }).validate === 'function';
 }
 
 /** Validates recorded tool input against the live tool's schema before replaying `execute`. */

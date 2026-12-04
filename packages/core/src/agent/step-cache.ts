@@ -17,7 +17,7 @@ import type { AgentCacheContext, ClaimedKey } from '../cache/context.ts';
 import { decideTraceReplay, opensWithNavigate, type TraceReplayMissReason } from '../cache/decide.ts';
 import { sameRoute } from '../cache/route.ts';
 import { keyContextChanges, type CacheAgentIdentity } from '../cache/identity.ts';
-import { recordedProvenance, TraceRecorder } from '../cache/recorder.ts';
+import { recordedProvenance, TraceRecorder, type CompletedToolCall, type ToolSlot } from '../cache/recorder.ts';
 import { expandTrace, templateParams, templatesCollide, templateTrace, type ParamTemplate } from '../cache/template.ts';
 import { bindToolOutputs, matchesToolOutputLeaf } from '../cache/tool-template.ts';
 import { targetLabel, type ActionTrace, type DerivedReason, type RecordedModel, type TraceEntry, type TraceTargetDescriptor } from '../cache/trace.ts';
@@ -45,7 +45,7 @@ import { bound } from '../internal/text.ts';
  * The replay host plus the step's live progress. Each capture carries its
  * location and evidence kind, so path checks need no separate observation.
  */
-export interface StepCacheHost extends ReplayHost {
+export interface StepCacheHost extends Omit<ReplayHost, 'commitReplayedTool'> {
   /**
    * Tells the step's live progress the cache has the step (`true`) or has
    * handed it to the model (`false`), so a reporter can show the cache at
@@ -67,7 +67,6 @@ export interface StepCacheOptions {
   readonly redact: (text: string) => string;
   /** `redact` for a field cut at its observed limit (`SecretLedger.redactCut`). */
   readonly redactCut: (text: string) => string;
-  readonly maxActions: number;
   /** Timeline index of the step being dispatched. */
   readonly stepIndex: number;
 }
@@ -195,10 +194,7 @@ export class StepTraceSession {
     this.claim = options.cache.claimKey('act', options.instruction, templateParams(options.params, options.templates), options.agent);
     this.keyHash = this.claim.keyHash;
     if (options.cache.mode === 'read-write') {
-      this.recorder = new TraceRecorder({
-        ...this.redaction,
-        maxActions: options.maxActions,
-      });
+      this.recorder = new TraceRecorder(this.redaction);
     }
   }
 
@@ -224,30 +220,16 @@ export class StepTraceSession {
     this.countAfterEndMismatch();
   }
 
-  /** Reserves a slot for an in-flight replayable project-tool call; starts as a gap until completed. */
-  reserveToolGap(toolName: string): number | undefined {
-    const slot = this.recorder?.reserveToolGap(toolName);
+  /** Records a project-tool call that has started; see `TraceRecorder.beginToolCall`. */
+  beginToolCall(toolName: string): ToolSlot | undefined {
+    const slot = this.recorder?.beginToolCall(toolName);
     this.countAfterEndMismatch();
     return slot;
   }
 
-  /** Upgrades a reserved tool slot to a replayable `callTool` once its output is known. */
-  completeToolCall(
-    index: number | undefined,
-    call: { readonly tool: string; readonly mutates: boolean; readonly input: JsonValue; readonly output: unknown },
-  ): void {
-    this.recorder?.completeToolCall(index, call);
-  }
-
-  /** Leaves a reserved tool slot a replay-ending gap. */
-  finishToolGap(index: number | undefined): void {
-    this.recorder?.finishToolGap(index);
-  }
-
-  /** Records one completed replayable project-tool call directly (used after replay commits a read-only call). */
-  recordToolCall(call: { readonly tool: string; readonly mutates: boolean; readonly input: JsonValue; readonly output: unknown }): void {
-    this.recorder?.recordToolCall(call);
-    this.countAfterEndMismatch();
+  /** Settles a started call: replayable when `completed` is given, a gap otherwise. */
+  settleToolCall(slot: ToolSlot | undefined, completed?: CompletedToolCall): void {
+    this.recorder?.settleToolCall(slot, completed);
   }
 
   /** Whether `value` spells an earlier replayable tool output in this step the way staging would bind it. */
@@ -499,7 +481,9 @@ export class StepTraceSession {
       },
       actions: host.actions,
       ...(host.callTool === undefined ? {} : { callTool: host.callTool }),
-      ...(host.commitReplayedTool === undefined ? {} : { commitReplayedTool: host.commitReplayedTool }),
+      // A read-only call is recorded only once the replay continues past it,
+      // so a hand-off at it leaves no copy for the executor to repeat.
+      commitReplayedTool: (call) => this.recorder?.recordCanonicalToolCall(call),
       signal: host.signal,
       remainingMs: () => host.remainingMs(),
     };
@@ -517,9 +501,11 @@ export class StepTraceSession {
       : (outcome.stopReason ?? 'action-failed');
     if (stopReason === undefined) return this.selfFinalize(checkedTrace, outcome);
     const detail = stopDetail(outcome, stopReason, checkedTrace, end?.failure);
-    if (outcome.executed === 0) {
+    if (outcome.executed === 0 && outcome.uncertainAction === undefined) {
       // A prefix that performed nothing is a miss with a name, not a hand-off:
-      // the executor starts from the top and owes the notice nothing.
+      // the executor starts from the top and owes the notice nothing. An
+      // action that may have committed is owed the notice, or the executor
+      // would run it again.
       this.info = this.missed(stopReason, outcome.total, outcome.derived, detail);
       return undefined;
     }

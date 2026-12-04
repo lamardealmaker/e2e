@@ -403,11 +403,10 @@ export interface ToolGapAction extends ActionBase {
 
 /**
  * One replayable project-tool call. Replay invokes the tool with its recorded
- * `input`. Without `boundPaths`, the fresh output's canonical digest must
- * match `outputDigest`. With them, each pointer must resolve to a scalar,
- * whose fresh value fills later actions and end anchors, and the output with
- * those leaves masked must match `maskedOutputDigest`. Anything else stops
- * replay as a gap and hands off to the model.
+ * `input`. Each `boundPaths` pointer must resolve to a scalar, whose fresh
+ * value fills later actions and the end state, and the output's digest with
+ * those leaves masked (`maskedOutputDigest`) must match `outputDigest`, so a
+ * change to any field no later action uses still stops replay as a gap.
  */
 export interface CallToolAction extends ActionBase {
   readonly name: 'callTool';
@@ -415,9 +414,7 @@ export interface CallToolAction extends ActionBase {
   readonly mutates: boolean;
   readonly input: JsonValue;
   readonly outputDigest: string;
-  /** Present exactly when `maskedOutputDigest` is. */
   readonly boundPaths?: readonly string[];
-  readonly maskedOutputDigest?: string;
 }
 
 export type RecordedAction =
@@ -559,15 +556,21 @@ export const DESCRIPTOR_FIELDS = [
  */
 const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'value'] as const;
 
-/** A string rewrite; `undefined` means the text cannot be rewritten and the whole trace is unusable. */
-export type TraceTextMap = (text: string) => string | undefined;
+/**
+ * A string rewrite; `undefined` means the text cannot be rewritten and the
+ * whole trace is unusable. `kind` says where the text sits: prose, a
+ * descriptor's screen text, or a replay input (a typed value, a URL, a path).
+ */
+export type TraceTextMap = (text: string, kind: TraceTextKind) => string | undefined;
+
+export type TraceTextKind = 'summary' | 'descriptor' | 'input';
 
 function mapDescriptorText(descriptor: TraceTargetDescriptor, map: TraceTextMap): TraceTargetDescriptor | undefined {
   const changes: Partial<Record<(typeof DESCRIPTOR_TEXT_FIELDS)[number], string>> = {};
   for (const field of DESCRIPTOR_TEXT_FIELDS) {
     const value = descriptor[field];
     if (value === undefined) continue;
-    const mapped = map(value);
+    const mapped = map(value, 'descriptor');
     if (mapped === undefined) return undefined;
     if (mapped !== value) changes[field] = mapped;
   }
@@ -583,7 +586,7 @@ function mapPointEnd<E extends TracePointEnd>(end: E, map: TraceTextMap): E | un
 
 /** Maps every string leaf inside a JSON value, preserving structure; `undefined` aborts the whole value. */
 function mapJsonText(value: JsonValue, map: TraceTextMap): JsonValue | undefined {
-  if (typeof value === 'string') return map(value);
+  if (typeof value === 'string') return map(value, 'input');
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) return each(value as readonly JsonValue[], (item) => mapJsonText(item, map));
   const out: Record<string, JsonValue> = {};
@@ -596,8 +599,9 @@ function mapJsonText(value: JsonValue, map: TraceTextMap): JsonValue | undefined
   return out;
 }
 
-export function mapActionText(action: RecordedAction, map: TraceTextMap): RecordedAction | undefined {
-  const summary = map(action.summary);
+/** Maps every text of one action; without `includeSummary`, its prose summary is kept as recorded. */
+export function mapActionText(action: RecordedAction, map: TraceTextMap, options: { readonly includeSummary?: boolean } = {}): RecordedAction | undefined {
+  const summary = options.includeSummary === false ? action.summary : map(action.summary, 'summary');
   if (summary === undefined) return undefined;
   const withSummary = <A extends RecordedAction>(next: A): A => (summary === next.summary ? next : { ...next, summary });
   const target = (descriptor: TraceTargetDescriptor) => mapDescriptorText(descriptor, map);
@@ -615,7 +619,7 @@ export function mapActionText(action: RecordedAction, map: TraceTextMap): Record
     case 'type':
     case 'select': {
       const mapped = target(action.target);
-      const value = map(action.value);
+      const value = map(action.value, 'input');
       return mapped === undefined || value === undefined ? undefined : withSummary({ ...action, target: mapped, value });
     }
     case 'upload': {
@@ -623,7 +627,7 @@ export function mapActionText(action: RecordedAction, map: TraceTextMap): Record
       // `unique()` must be re-resolved from each run's value, or the replay
       // would upload the recording run's file.
       const mapped = target(action.target);
-      const paths = each(action.paths, map);
+      const paths = each(action.paths, (path) => map(path, 'input'));
       return mapped === undefined || paths === undefined ? undefined : withSummary({ ...action, target: mapped, paths });
     }
     case 'drag': {
@@ -637,18 +641,18 @@ export function mapActionText(action: RecordedAction, map: TraceTextMap): Record
       return mapped === undefined ? undefined : withSummary({ ...action, target: mapped });
     }
     case 'scrollUntil': {
-      const text = map(action.text);
+      const text = map(action.text, 'input');
       if (text === undefined) return undefined;
       if (action.target === undefined) return withSummary({ ...action, text });
       const mapped = target(action.target);
       return mapped === undefined ? undefined : withSummary({ ...action, text, target: mapped });
     }
     case 'navigate': {
-      const url = map(action.url);
+      const url = map(action.url, 'input');
       return url === undefined ? undefined : withSummary({ ...action, url });
     }
     case 'typeText': {
-      const value = map(action.value);
+      const value = map(action.value, 'input');
       return value === undefined ? undefined : withSummary({ ...action, value });
     }
     case 'tapAt':
@@ -676,10 +680,6 @@ export function mapActionText(action: RecordedAction, map: TraceTextMap): Record
   }
 }
 
-export function mapDescriptorListText(descriptors: readonly TraceTargetDescriptor[], map: TraceTextMap): TraceTargetDescriptor[] | undefined {
-  return mapDescriptors(descriptors, map);
-}
-
 /**
  * Applies `map` to every recorded string a screen value can appear in: typed
  * and selected values, navigated URLs, both location paths, target and
@@ -691,21 +691,23 @@ export function mapDescriptorListText(descriptors: readonly TraceTargetDescripto
 export function mapTraceText(trace: ActionTrace, map: TraceTextMap): ActionTrace | undefined {
   const actions = each(trace.actions, (action) => mapActionText(action, map));
   if (actions === undefined) return undefined;
-  const summary = map(trace.summary);
-  const startPath = trace.startPath === undefined ? undefined : map(trace.startPath);
-  const endPath = trace.endPath === undefined ? undefined : map(trace.endPath);
-  if (summary === undefined || (trace.startPath !== undefined && startPath === undefined) || (trace.endPath !== undefined && endPath === undefined)) {
-    return undefined;
-  }
+  const summary = map(trace.summary, 'summary');
+  const startPath = trace.startPath === undefined ? undefined : map(trace.startPath, 'input');
+  if (summary === undefined || (trace.startPath !== undefined && startPath === undefined)) return undefined;
+  const end = mapTracePostconditionText(trace, map);
+  return end === undefined ? undefined : { ...end, actions, summary, ...(startPath === undefined ? {} : { startPath }) };
+}
+
+/** Applies `map` to the recorded end state alone: `endPath` and both anchor lists. */
+export function mapTracePostconditionText(trace: ActionTrace, map: TraceTextMap): ActionTrace | undefined {
+  const endPath = trace.endPath === undefined ? undefined : map(trace.endPath, 'input');
+  if (trace.endPath !== undefined && endPath === undefined) return undefined;
   const endAnchors = trace.endAnchors === undefined ? undefined : mapDescriptors(trace.endAnchors, map);
   if (trace.endAnchors !== undefined && endAnchors === undefined) return undefined;
   const goneAnchors = trace.goneAnchors === undefined ? undefined : mapDescriptors(trace.goneAnchors, map);
   if (trace.goneAnchors !== undefined && goneAnchors === undefined) return undefined;
   return {
     ...trace,
-    actions,
-    summary,
-    ...(startPath === undefined ? {} : { startPath }),
     ...(endPath === undefined ? {} : { endPath }),
     ...(endAnchors === undefined ? {} : { endAnchors }),
     ...(goneAnchors === undefined ? {} : { goneAnchors }),

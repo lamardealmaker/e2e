@@ -55,18 +55,28 @@ const MAX_RECENT_OBSERVATIONS = 8;
  */
 const MAX_SHOWN_TEXTS = 4_096;
 
-/** How deep a tool result is walked for its strings. */
-const MAX_TOOL_OUTPUT_DEPTH = 8;
+/** Strings of one tool result kept as shown text, so a long list cannot push the step's screens out of the cap above. */
+const MAX_TOOL_OUTPUT_TEXTS = 512;
 
-/** The strings and numbers a tool result holds, as text. */
-function* leafTexts(value: unknown, depth: number): Generator<string> {
-  if (typeof value === 'string') {
-    if (value !== '') yield value;
-  } else if (typeof value === 'number' && Number.isFinite(value)) {
-    yield String(value);
-  } else if (typeof value === 'object' && value !== null && depth < MAX_TOOL_OUTPUT_DEPTH) {
-    for (const entry of Object.values(value)) yield* leafTexts(entry, depth + 1);
+/**
+ * The strings and numbers a tool result holds as the model reads it, as
+ * text: walked by `JSON.stringify`, so a `toJSON` (a URL, a Date) is
+ * followed and nothing JSON drops is listed.
+ */
+function leafTexts(value: unknown): string[] {
+  const texts: string[] = [];
+  try {
+    JSON.stringify(value, (_key, entry: unknown) => {
+      if (texts.length < MAX_TOOL_OUTPUT_TEXTS) {
+        if (typeof entry === 'string' && entry !== '') texts.push(entry);
+        else if (typeof entry === 'number' && Number.isFinite(entry)) texts.push(String(entry));
+      }
+      return entry;
+    });
+  } catch {
+    // A result JSON cannot hold (a cycle, a BigInt): the leaves before it stand.
   }
+  return texts;
 }
 
 /** A target resolved to a node of the observation it was found in. */
@@ -470,7 +480,7 @@ export class ObservationFeed {
    * node, so typing it must not replay.
    */
   noteToolOutput(output: unknown): void {
-    for (const text of leafTexts(output, 0)) this.shown.add(text);
+    for (const text of leafTexts(output)) this.shown.add(text);
     this.trimShown();
   }
 

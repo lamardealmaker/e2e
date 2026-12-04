@@ -551,6 +551,18 @@ describe('e2e run argument parsing', () => {
     expect(lastRunOptions().updateSnapshots).toBeUndefined();
   });
 
+  it.each(['nnoe', ''])('refuses the mistyped --update-snapshots mode %j rather than run as the bare flag', async (value) => {
+    await invoke('run', `--update-snapshots=${value}`, 'tests/a.e2e.ts');
+    expect(runMock).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(2);
+    expect(written(stderrSpy)).toContain('must be one of all, changed, missing, none');
+  });
+
+  it('reads a folder after -u as a test selection', async () => {
+    await invoke('run', '-u', 'src');
+    expect(lastRunOptions()).toMatchObject({ updateSnapshots: 'changed', files: ['src'] });
+  });
+
   it('refuses a --trace value that is not a mode, with the way to write one', async () => {
     await invoke('run', '--trace', 'tests/a.e2e.ts');
     expect(runMock).not.toHaveBeenCalled();

@@ -222,6 +222,19 @@ function recordingOption(value: RecordingMode | true | undefined): RecordingMode
  * value that is no mode goes back to `files`, where it was before the flag
  * took one.
  */
+/**
+ * Refuses a `--update-snapshots` value that is neither a mode nor a test
+ * selection, so a mistyped mode does not run as the bare flag and write
+ * screenshots: a selection has a path separator, a dot, a glob character, or
+ * a line suffix, or names something on disk.
+ */
+function parseUpdateSnapshots(value: string | undefined): string | true {
+  // In a cluster such as `-uw`, commander hands the parser the flag with no value.
+  if (value === undefined) return true;
+  if (isUpdateSnapshotsMode(value) || /[\\/.*?[{:]/u.test(value) || (value !== '' && existsSync(resolvePath(value)))) return value;
+  throw new InvalidArgumentError(`must be one of ${UPDATE_SNAPSHOTS_MODES.join(', ')}`);
+}
+
 function updateSnapshotsOption(value: string | true | undefined, files: string[]): UpdateSnapshotsMode | undefined {
   if (value === undefined) return undefined;
   if (value === true) return 'changed';
@@ -710,7 +723,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     .option('--repeat-each <n>', 'run every selected test this many times, each run its own result (pair with --no-cache to exercise the model each time)', parsePositiveInt)
     .option('--no-cache', 'run with the replay cache off, whatever the config says')
     .option('--strict-cache', 'agent.act replays or fails, with no model call: REPLAY_STALE for a recording that no longer replays, REPLAY_MISSING for a step with none; never writes the cache')
-    .option('-u, --update-snapshots [mode]', `which stored screenshots toHaveScreenshot writes: ${UPDATE_SNAPSHOTS_MODES.join(', ')} (bare: changed, the missing and the different ones, and pass), over the config`)
+    .option('-u, --update-snapshots [mode]', `which stored screenshots toHaveScreenshot writes: ${UPDATE_SNAPSHOTS_MODES.join(', ')} (bare: changed, the missing and the different ones, and pass), over the config`, parseUpdateSnapshots)
     .option('-w, --watch', 'run, then run again whenever a test or source file or the config changes or a key asks: a (all), r (current), f (failed), u, p, t, q; not in CI')
     .option(
       '--step',

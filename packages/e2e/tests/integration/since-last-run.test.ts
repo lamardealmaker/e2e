@@ -183,6 +183,17 @@ describe('--since-last-run', () => {
     expect(calls).toEqual([]);
   });
 
+  it('settles no test on a run that ignores the screenshots, so the next run compares them', async () => {
+    const project = fixture();
+    const ignored = await run(project, {}, { ignoreSnapshots: true });
+    expect(ignored.outcome.exitCode).toBe(0);
+    expect(executed(ignored.report)).toEqual(['alpha', 'beta', 'gamma']);
+    expect(existsSync(path.join(project.dir, '.e2e', 'since-last-run.json'))).toBe(false);
+
+    expect(executed((await run(project)).report)).toEqual(['alpha', 'beta', 'gamma']);
+    expect(executed((await run(project, {}, { ignoreSnapshots: true })).report)).toEqual([]);
+  });
+
   it('runs a test that did not pass again, alone while nothing changes, until it passes', async () => {
     const project = fixture({ ...THREE_TESTS, 'tests/gamma.e2e.ts': testFile('gamma', " throw new Error('gamma broke'); ") });
     const first = await run(project);

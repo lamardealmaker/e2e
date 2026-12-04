@@ -14,8 +14,9 @@ import { compileGlob, compileGlobList, literalPrefix } from '../internal/globs.t
 import { isPlainObject, rejectUnknownKeys } from '../internal/options.ts';
 import { isRecord } from './command.ts';
 import { boundedInt, checkIntervals, DEFAULT_PASS_OPTIONS, describeValue, optionalBoolean, timerMs } from './validate.ts';
-import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions, SecretProvider, SecretPurpose, RecordingMode, CacheStore, ProjectConfig } from '../types.ts';
+import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions, SecretProvider, SecretPurpose, RecordingMode, CacheStore, ProjectConfig, UpdateSnapshotsMode } from '../types.ts';
 import { isModelInstance, resolveAgentConfig, runLimits, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
+import { resolveUpdateSnapshots } from './update-snapshots.ts';
 import { bindTargets, digestTargets, resolveTargets, TARGET_NAME_PATTERN, type PortAssignments, type ResolvedTarget } from './targets.ts';
 import { credentialNamed, credentialSecretName, envName, isSecretValue, secretValueProblem } from './secrets.ts';
 
@@ -73,8 +74,8 @@ export interface ResolvedConfig {
   /** Every configured agent, `default` included, by name. */
   readonly agents: ReadonlyMap<string, ResolvedAgentConfig>;
   readonly cache: ResolvedCacheConfig;
-  /** `--update-snapshots`: `toHaveScreenshot` rewrites a stored screenshot that differs. */
-  readonly updateSnapshots: boolean;
+  /** Which stored screenshots `toHaveScreenshot` writes: `--update-snapshots [mode]`, else the config's `updateSnapshots`, else `missing`, `none` in CI. */
+  readonly updateSnapshots: UpdateSnapshotsMode;
   readonly limits: ResolvedLimits;
   readonly credentials: ReadonlyMap<string, ResolvedCredential>;
   /** The `config.secrets` entries by name: what `secrets.get()` and an engine option take. */
@@ -130,8 +131,8 @@ export interface CliOverrides {
   cache?: CacheMode;
   /** `--strict-cache`: turns `cache.strict` on for the run. */
   cacheStrict?: boolean;
-  /** `--update-snapshots`: `toHaveScreenshot` rewrites a stored screenshot that differs. */
-  updateSnapshots?: boolean;
+  /** `--update-snapshots [mode]`: which stored screenshots `toHaveScreenshot` writes, over the config's `updateSnapshots`. */
+  updateSnapshots?: UpdateSnapshotsMode;
   /** `--output <dir>`: the results directory for this run, over the config's `output`. */
   output?: string;
   /** `--cache-dir <dir>`: the replay cache directory for this run, over `E2E_CACHE_DIR` and `cache.dir`. */
@@ -171,6 +172,7 @@ const TOP_LEVEL_KEYS = new Set([
   'credentials',
   'secrets',
   'telemetry',
+  'updateSnapshots',
 ]);
 
 const CACHE_KEYS = new Set(['mode', 'store', 'dir', 'strict']);
@@ -325,7 +327,7 @@ export function resolveProjectConfig(
     agent,
     agents,
     cache,
-    updateSnapshots: cli.updateSnapshots === true,
+    updateSnapshots: resolveUpdateSnapshots(raw.updateSnapshots, cli.updateSnapshots, ci),
     limits,
     credentials,
     secrets,
@@ -1081,6 +1083,8 @@ function computeConfigDigest(
     output: _output,
     trace: _trace,
     video: _video,
+    // Which screenshots a run writes never changes what a step records.
+    updateSnapshots: _updateSnapshots,
     targets: _targets,
     credentials: _credentials,
     secrets: _secrets,

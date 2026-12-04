@@ -378,6 +378,46 @@ test('after a fill', async ({ app, screen }) => {
   );
 
   it(
+    'writes by update mode: none attaches a missing one, missing writes it and fails, changed leaves a match alone, all rewrites a match within tolerance',
+    async () => {
+      let screen = screenPng(WHITE, BLUE);
+      const { fake } = screenEngine(() => screen);
+      const test = `import { test, expect } from 'e2e';
+
+test('home', async ({ app, screen }) => {
+  await app.open('/');
+  await expect(screen).toHaveScreenshot('home.png', { maxDiffPixels: ${BUTTON.width * BUTTON.height}, timeout: 1000 });
+});
+`;
+      const run = (config: Partial<E2EConfig>, runOptions: { updateSnapshots?: 'all' | 'changed' | 'missing' | 'none' } = {}) =>
+        ({ appUrl: FAKE_APP_URL, config: fakeConfig(fake, config), runOptions });
+      const { outcome, project } = await runProject({ 'tests/home.e2e.ts': test }, run({ updateSnapshots: 'none' }));
+      try {
+        const stored = path.join(project.dir, 'tests', 'home.e2e.ts-snapshots', `home${SUFFIX}.png`);
+        const buttonOf = () => rgbAt(readPng(stored), BUTTON.x, BUTTON.y);
+        const none = attemptOf(outcome, 'home');
+        expect(none.error?.message).toContain("and updateSnapshots is 'none'; commit this run's there");
+        expect(none.artifacts.map((artifact) => artifact.path)).toContainEqual(expect.stringContaining(`snapshots/tests/home.e2e.ts-snapshots/home${SUFFIX}.png`));
+        expect(existsSync(stored)).toBe(false);
+
+        const missing = await runExisting(project, run({ updateSnapshots: 'none' }, { updateSnapshots: 'missing' }));
+        expect(attemptOf(missing, 'home').error?.message).toContain("wrote this run's there");
+        expect(buttonOf()).toEqual([...BLUE]);
+
+        // Within the call's tolerance: a match, which only `all` writes over.
+        screen = screenPng(WHITE, RED);
+        expect(attemptOf(await runExisting(project, run({ updateSnapshots: 'changed' })), 'home').error).toBeUndefined();
+        expect(buttonOf()).toEqual([...BLUE]);
+        expect(attemptOf(await runExisting(project, run({}, { updateSnapshots: 'all' })), 'home').error).toBeUndefined();
+        expect(buttonOf()).toEqual([...RED]);
+      } finally {
+        project.cleanup();
+      }
+    },
+    60_000,
+  );
+
+  it(
     'writes a missing screenshot and passes under updateSnapshots',
     async () => {
       const { fake } = screenEngine(() => screenPng(WHITE, BLUE));

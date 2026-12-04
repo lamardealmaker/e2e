@@ -20,9 +20,10 @@ import { writeTerminal } from '../run/process-output.ts';
 import { STEP_BOUNDS, TIMEOUT_BOUNDS } from '../explore/bounds.ts';
 import { BUILTIN_REPORTERS, isBuiltinReporter } from '../report/builtin-id.ts';
 import { bounded, failureLine } from '../report/format.ts';
-import type { RecordingMode } from '@e2e-dev/core/lib/types';
+import type { RecordingMode, UpdateSnapshotsMode } from '@e2e-dev/core/lib/types';
 import type { BuiltinReporter } from '../run-types.ts';
 import { isRecordingMode, legacyTraceSpelling, RECORDING_MODES } from '@e2e-dev/core/lib/internal/recording-modes';
+import { isUpdateSnapshotsMode, UPDATE_SNAPSHOTS_MODES } from '@e2e-dev/core/lib/config/update-snapshots';
 import { discoverConfig } from '../config/load.ts';
 import { isCiMode } from '@e2e-dev/core/lib/config/resolve';
 import { runsFromCheckout } from '../telemetry/checkout.ts';
@@ -212,6 +213,21 @@ function removedArtifactsFlag(value: string): never {
 /** The mode `--trace [mode]` or `--video [mode]` parsed to: `on` for the bare flag, undefined when it was not given. */
 function recordingOption(value: RecordingMode | true | undefined): RecordingMode | undefined {
   return value === true ? 'on' : value;
+}
+
+/**
+ * The mode `-u, --update-snapshots [mode]` parsed to: `changed` for the bare
+ * flag, undefined when it was not given. An optional value is greedy, so in
+ * `e2e run -u tests/home.e2e.ts` commander reads the test file as the mode; a
+ * value that is no mode goes back to `files`, where it was before the flag
+ * took one.
+ */
+function updateSnapshotsOption(value: string | true | undefined, files: string[]): UpdateSnapshotsMode | undefined {
+  if (value === undefined) return undefined;
+  if (value === true) return 'changed';
+  if (isUpdateSnapshotsMode(value)) return value;
+  files.unshift(value);
+  return 'changed';
 }
 
 const TAG_MODES = ['any', 'all'] as const satisfies readonly TagMode[];
@@ -665,6 +681,8 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
 
   const runCommand = program
     .command('run')
+    // `-u` takes an optional mode, and commander would read the `w` of `-uw` as it.
+    .combineFlagAndOptionalValue(false)
     .summary('run the tests')
     .description(
       'Run the tests the config discovers and write <output>/report.json (.e2e by default). Files, directories, and quoted globs narrow that selection, as do --tag, --exclude-tag, --grep, and --target.',
@@ -692,7 +710,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     .option('--repeat-each <n>', 'run every selected test this many times, each run its own result (pair with --no-cache to exercise the model each time)', parsePositiveInt)
     .option('--no-cache', 'run with the replay cache off, whatever the config says')
     .option('--strict-cache', 'agent.act replays or fails, with no model call: REPLAY_STALE for a recording that no longer replays, REPLAY_MISSING for a step with none; never writes the cache')
-    .option('-u, --update-snapshots', 'write the stored screenshots toHaveScreenshot finds missing or different, and pass')
+    .option('-u, --update-snapshots [mode]', `which stored screenshots toHaveScreenshot writes: ${UPDATE_SNAPSHOTS_MODES.join(', ')} (bare: changed, the missing and the different ones, and pass), over the config`)
     .option('-w, --watch', 'run, then run again whenever a test or source file or the config changes or a key asks: a (all), r (current), f (failed), u, p, t, q; not in CI')
     .option(
       '--step',
@@ -771,7 +789,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
           /** Commander negation: `--no-cache` parses as `cache: false`. */
           cache?: boolean;
           strictCache?: boolean;
-          updateSnapshots?: boolean;
+          updateSnapshots?: string | true;
           watch?: boolean;
           step?: boolean;
           /** The background run `--step` starts without a terminal, with the log its output goes to; internal. */
@@ -783,6 +801,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
         },
         command: Command,
       ) => {
+        const updateSnapshots = updateSnapshotsOption(options.updateSnapshots, files);
         rejectForwardedFlags(command, files);
         // `e2e run --step next`, `rest`, or `stop`: commander reads the word as a file.
         const stepAction = options.step === true ? files.find(isStepAction) : undefined;
@@ -820,7 +839,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
           timings: options.timings,
           noCache: options.cache === false,
           strictCache: options.strictCache,
-          updateSnapshots: options.updateSnapshots,
+          updateSnapshots,
           debug: options.debug,
           aiTrace: options.aiTrace,
           trace: recordingOption(options.trace),

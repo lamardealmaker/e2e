@@ -93,7 +93,7 @@ export async function expectScreenshot(
     });
     const run: Run = { context, store, heading, call, stored, reads, capture };
     const expected = existsSync(file) ? await readStored(api, stored) : undefined;
-    if (expected !== undefined && (negated || !store.update) && store.written.has(file)) {
+    if (expected !== undefined && (negated || !rewrites(store)) && store.written.has(file)) {
       throw failure(heading, `${stored.shown} was written earlier in this run and is not reviewed yet: look at it, commit it, and run again`, stored, 'unreviewed stored screenshot');
     }
     if (negated) {
@@ -107,12 +107,13 @@ export async function expectScreenshot(
 
 /**
  * Captures until the screen matches the stored screenshot, or, with none
- * stored or `update` on, until it holds still: two captures in a row the same
- * within the call's tolerance. Returns the screen that held still, to keep;
- * undefined when it matched.
+ * stored or an update mode that rewrites one, until it holds still: two
+ * captures in a row the same within the call's tolerance. Returns the screen
+ * that held still, to keep; undefined when it matched. Under `all` a match is
+ * kept too, so it waits for a still screen either way.
  */
 async function matchOrSettle(run: Run, expected: RgbaImage | undefined, deadline: Deadline): Promise<RgbaImage | undefined> {
-  const settles = expected === undefined || run.store.update;
+  const settles = expected === undefined || rewrites(run.store);
   // The newest capture with pixels, and why the newest without had none: a
   // read the deadline cut short can come back empty, and must not hide what
   // the screen showed before it.
@@ -137,7 +138,7 @@ async function matchOrSettle(run: Run, expected: RgbaImage | undefined, deadline
       const current = capture.image;
       const comparison = expected === undefined ? undefined : await compareImages(expected, current, run.call.tolerance);
       latest = { image: current, comparison };
-      if (comparison?.kind === 'match') return true;
+      if (comparison?.kind === 'match' && run.store.update !== 'all') return true;
       if (!settles) return false;
       const before = previous;
       previous = current;
@@ -171,16 +172,18 @@ async function matchOrSettle(run: Run, expected: RgbaImage | undefined, deadline
 }
 
 /**
- * Keeps a screen that held still. With nothing stored and no `update`, the
- * call fails either way: locally the screenshot is written for review; in CI
- * it is only attached, under the path it belongs at, since a CI checkout is
- * thrown away and a retry must not pass against what its first attempt wrote.
+ * Keeps a screen that held still. With nothing stored, the call fails under
+ * `missing` and `none`: `missing` writes the screenshot for review; `none`,
+ * the default in CI, only attaches it, under the path it belongs at, since a
+ * CI checkout is thrown away and a retry must not pass against what its
+ * first attempt wrote.
  */
 async function keep(run: Run, expected: RgbaImage | undefined, settled: RgbaImage): Promise<void> {
   const { store, stored, heading } = run;
-  if (expected === undefined && !store.update && store.ci) {
+  if (expected === undefined && store.update === 'none') {
     const kept = await attach(run, path.join('snapshots', ...stored.shown.split('/')), settled);
-    throw failure(heading, `no stored screenshot at ${stored.shown}, and CI writes none without --update-snapshots; commit this run's there\nactual: ${kept}`, stored, 'no stored screenshot');
+    const why = store.ci ? 'CI writes none without --update-snapshots' : "updateSnapshots is 'none'";
+    throw failure(heading, `no stored screenshot at ${stored.shown}, and ${why}; commit this run's there\nactual: ${kept}`, stored, 'no stored screenshot');
   }
   const png = await encodePng(settled);
   // The encode runs off the event loop; a step cancelled meanwhile writes no stored screenshot.
@@ -188,9 +191,14 @@ async function keep(run: Run, expected: RgbaImage | undefined, settled: RgbaImag
   mkdirSync(path.dirname(stored.file), { recursive: true });
   await writeFileAtomic(stored.file, png);
   store.written.add(stored.file);
-  if (expected === undefined && !store.update) {
+  if (expected === undefined && store.update === 'missing') {
     throw failure(heading, `no stored screenshot at ${stored.shown}; wrote this run's there. Look at it, commit it, and run again`, stored, 'no stored screenshot');
   }
+}
+
+/** Whether the run's update mode writes over a stored screenshot, and passes the call that did. */
+function rewrites(store: ScreenshotContext): boolean {
+  return store.update === 'changed' || store.update === 'all';
 }
 
 /** `.not`: waits for the screen to differ from the stored screenshot, which must exist. */

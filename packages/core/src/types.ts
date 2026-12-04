@@ -1897,6 +1897,14 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
 export type RecordingMode = 'off' | 'on' | 'retain-on-failure' | 'on-first-retry' | 'on-all-retries';
 
 /**
+ * Which stored screenshots `toHaveScreenshot` writes. `all`: every one it
+ * compares. `changed`: a missing or different one, and the matcher passes.
+ * `missing`: a missing one, and the matcher fails so it gets reviewed.
+ * `none`: nothing; a missing one is attached to the results.
+ */
+export type UpdateSnapshotsMode = 'all' | 'changed' | 'missing' | 'none';
+
+/**
  * A live AI SDK language model instance: `gateway('openai/gpt-6-luna-fast')`
  * from `ai`, `openrouter(...)` from `@openrouter/ai-sdk-provider`,
  * `openai('gpt-6-luna-fast')` from `@ai-sdk/openai`, or any other provider
@@ -2166,6 +2174,12 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
    * one unit, and `parallel: false` keeps a group or a file in order.
    */
   fullyParallel?: boolean;
+  /**
+   * Which stored screenshots `toHaveScreenshot` writes; default `missing`,
+   * `none` in CI. `--update-snapshots [mode]` overrides it, and the bare
+   * flag is `changed`.
+   */
+  updateSnapshots?: UpdateSnapshotsMode;
   /** `{ store }` hands every artifact to a host store as it is produced. */
   artifacts?: ArtifactsConfig;
   /**

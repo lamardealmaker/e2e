@@ -86,6 +86,7 @@ export function defineConfig<
 | [`maxDuration`](#maxduration) | `number` | - |
 | [`workers`](#workers) | `number` | half the cores, `1` in CI |
 | [`fullyParallel`](#fullyparallel) | `boolean` | `false` |
+| [`updateSnapshots`](#updatesnapshots) | `UpdateSnapshotsMode` | `'missing'`, `'none'` in CI |
 | [`reporters`](#reporters) | `(BuiltinReporter \| Reporter)[]` | `['list']` |
 | [`output`](#output) | `string` | `'.e2e'` |
 | [`artifacts`](#artifacts) | `ArtifactsConfig` | local only |
@@ -321,6 +322,31 @@ fullyParallel: true, // default: false
   both.
 - With one worker, the default in CI, tests still run one at a time. Set
   [`workers`](#workers) above 1.
+
+#### `updateSnapshots`
+
+Which stored screenshots [`toHaveScreenshot`](/reference/expect#screenshot-matchers)
+writes.
+
+```ts
+updateSnapshots: 'none', // default: 'missing', 'none' in CI
+```
+
+```ts
+export type UpdateSnapshotsMode = 'all' | 'changed' | 'missing' | 'none';
+```
+
+| Mode | Writes | The matcher |
+| --- | --- | --- |
+| `'all'` | Every screenshot it compares | Passes |
+| `'changed'` | A missing or different one | Passes |
+| `'missing'` | A missing one | Fails on a missing one, so you review it |
+| `'none'` | Nothing. A missing one is attached to the results | Fails on a missing one |
+
+- `--update-snapshots [mode]` overrides it for one run. The bare flag, or
+  `-u`, is `changed`.
+- Another value is `INVALID_CONFIG`.
+- It doesn't change the replay cache.
 
 #### `reporters`
 
@@ -1857,6 +1883,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   maxDuration?: number;
   workers?: number;
   fullyParallel?: boolean;
+  updateSnapshots?: UpdateSnapshotsMode;
   artifacts?: ArtifactsConfig;
   trace?: RecordingMode;
   video?: RecordingMode;

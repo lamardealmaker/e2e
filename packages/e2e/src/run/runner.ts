@@ -64,7 +64,7 @@ import { loadTimings, writeTimings } from './timings.ts';
 import { childProcessSpawner } from './worker/handle.ts';
 import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from './services.ts';
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
-import type { RecordingMode } from '@e2e-dev/core/lib/types';
+import type { RecordingMode, UpdateSnapshotsMode } from '@e2e-dev/core/lib/types';
 import type { BuiltinReporter, E2EConfig, Reporter } from '../run-types.ts';
 import { modelLabel } from '@e2e-dev/core/lib/config/agent';
 import { boundedInt, describeValue, positiveInt, timerMs } from '@e2e-dev/core/lib/config/validate';
@@ -210,8 +210,11 @@ export interface RunOptions {
   cacheDir?: string | undefined;
   /** Turns `cache.strict` on (`--strict-cache`): an `agent.act` replays its recording or fails, and never calls a model. */
   strictCache?: boolean | undefined;
-  /** Rewrites the stored screenshots `toHaveScreenshot` finds different (`--update-snapshots`). */
-  updateSnapshots?: boolean | undefined;
+  /**
+   * Which stored screenshots `toHaveScreenshot` writes (`--update-snapshots [mode]`), over the config's
+   * `updateSnapshots`. `true` is `changed`: a missing or different one is written, and the matcher passes.
+   */
+  updateSnapshots?: boolean | UpdateSnapshotsMode | undefined;
   /**
    * The configured agents unpinned tests run as (`--agent`), instead of
    * `agents.default`. Several names run every such test once per agent.
@@ -524,7 +527,9 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   if (options.reporters !== undefined) cli.reporters = options.reporters;
   if (options.noCache === true) cli.cache = 'off';
   if (options.strictCache === true) cli.cacheStrict = true;
-  if (options.updateSnapshots === true) cli.updateSnapshots = true;
+  if (options.updateSnapshots !== undefined && options.updateSnapshots !== false) {
+    cli.updateSnapshots = options.updateSnapshots === true ? 'changed' : options.updateSnapshots;
+  }
   if (options.output !== undefined) cli.output = options.output;
   if (options.cacheDir !== undefined) cli.cacheDir = options.cacheDir;
   if (options.trace !== undefined) cli.trace = options.trace;

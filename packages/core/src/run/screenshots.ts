@@ -1,5 +1,6 @@
 /** Where an attempt's `toHaveScreenshot` calls keep their screenshots, and what the run has written so far. */
 
+import type { UpdateSnapshotsMode } from '../types.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -15,9 +16,9 @@ export interface ScreenshotContext {
   readonly suffix: string;
   /** The test's title path, which names a screenshot the test does not name. */
   readonly titlePath: readonly string[];
-  /** `--update-snapshots`: a missing or different stored screenshot is written, and the matcher passes. */
-  readonly update: boolean;
-  /** Without `update`, a CI run never writes into the project: a missing screenshot is only attached to the results. */
+  /** Which stored screenshots a call writes: the run's `updateSnapshots`. */
+  readonly update: UpdateSnapshotsMode;
+  /** Whether the run is in CI, where `update` is `none` unless set: a failure there names the flag. */
   readonly ci: boolean;
   /**
    * Stored screenshots this run wrote. A retry, a repeat, or another test
@@ -32,7 +33,7 @@ export interface ScreenshotContext {
 export interface ScreenshotContextOptions {
   readonly projectRoot: string;
   readonly ci: boolean;
-  readonly update: boolean;
+  readonly update: UpdateSnapshotsMode;
   readonly targetName: string;
   /** The test file, project-relative with `/` separators. */
   readonly file: string;

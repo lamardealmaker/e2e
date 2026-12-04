@@ -319,6 +319,19 @@ describe('e2e run argument parsing', () => {
     }
   });
 
+  it('reads -uw as -u and -w, not as -u with the mode w', async () => {
+    const ci = process.env.CI;
+    process.env.CI = '1';
+    try {
+      await invoke('run', '-uw');
+      expect(process.exitCode).toBe(2);
+      expect(written(stderrSpy)).toContain('--watch is for a terminal');
+    } finally {
+      if (ci === undefined) delete process.env.CI;
+      else process.env.CI = ci;
+    }
+  });
+
   it('refuses --watch in CI and with the json reporter, exit code 2, without running', async () => {
     const ci = process.env.CI;
     process.env.CI = '1';
@@ -519,6 +532,23 @@ describe('e2e run argument parsing', () => {
     runMock.mockClear();
     await invoke('run', 'tests/a.e2e.ts');
     expect(lastRunOptions()).toMatchObject({ trace: undefined, video: undefined });
+  });
+
+  it('parses --update-snapshots modes, a bare flag as changed, and keeps a test file after -u a test file', async () => {
+    await invoke('run', '--update-snapshots', 'all', 'tests/a.e2e.ts');
+    expect(lastRunOptions()).toMatchObject({ updateSnapshots: 'all', files: ['tests/a.e2e.ts'] });
+    runMock.mockClear();
+    await invoke('run', '--update-snapshots=none');
+    expect(lastRunOptions()).toMatchObject({ updateSnapshots: 'none', files: [] });
+    runMock.mockClear();
+    await invoke('run', 'tests/a.e2e.ts', '-u');
+    expect(lastRunOptions()).toMatchObject({ updateSnapshots: 'changed', files: ['tests/a.e2e.ts'] });
+    runMock.mockClear();
+    await invoke('run', '-u', 'tests/a.e2e.ts', 'tests/b.e2e.ts');
+    expect(lastRunOptions()).toMatchObject({ updateSnapshots: 'changed', files: ['tests/a.e2e.ts', 'tests/b.e2e.ts'] });
+    runMock.mockClear();
+    await invoke('run', 'tests/a.e2e.ts');
+    expect(lastRunOptions().updateSnapshots).toBeUndefined();
   });
 
   it('refuses a --trace value that is not a mode, with the way to write one', async () => {
@@ -958,7 +988,7 @@ describe('e2e --version and --help', () => {
       '-h',
     ]);
     // Commander wraps at the help width, so the choices may span two lines.
-    expect(help).toMatch(/\(choices: "any", "all",\s+default: "any"\)/u);
+    expect(help).toMatch(/\(choices: "any",\s+"all",\s+default: "any"\)/u);
     expect(help).toContain("  $ e2e run 'tests/**/*.smoke.e2e.ts' --target web --tag smoke\n");
     expect(help).toMatch(/^Exit codes:\n {2}0 {4}every selected test passed/mu);
     expect(help).toMatch(/^ {2}130 {2}interrupted/mu);

@@ -80,7 +80,9 @@ iOS.
 
 Without `--update-snapshots`, CI never writes into your repo. A missing
 snapshot fails the test and saves the new image under
-`.e2e/results/.../snapshots/` so you can download and commit it. To
+`.e2e/results/.../snapshots/` so you can download and commit it.
+[`updateSnapshots`](/reference/config#updatesnapshots) sets what a run
+writes, in CI or on your machine. To
 regenerate all baselines at once, add a manual workflow with
 `--update-snapshots`:
 

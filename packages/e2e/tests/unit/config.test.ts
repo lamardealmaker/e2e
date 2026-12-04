@@ -111,6 +111,24 @@ describe('resolveConfig', () => {
     }
   });
 
+  it('resolves updateSnapshots, the flag over the config over missing, or none in CI, without invalidating recordings', () => {
+    const resolved = (config: Partial<E2EConfig>, cli: CliOverrides = {}, env: NodeJS.ProcessEnv = BASE_ENV): string =>
+      resolveConfig({ targets: TARGETS, ...config }, { projectRoot: ROOT, env, cli }).updateSnapshots;
+    const ci = { CI: '1' } as NodeJS.ProcessEnv;
+    expect(resolved({})).toBe('missing');
+    expect(resolved({}, {}, ci)).toBe('none');
+    expect(resolved({ updateSnapshots: 'missing' }, {}, ci)).toBe('missing');
+    expect(resolved({ updateSnapshots: 'none' })).toBe('none');
+    expect(resolved({ updateSnapshots: 'none' }, { updateSnapshots: 'all' }, ci)).toBe('all');
+    expect(resolve({ updateSnapshots: 'all' }).configDigest).toBe(resolve({}).configDigest);
+    for (const value of [true, 'on', null]) {
+      expect(() =>
+        resolveConfig(invalid({ targets: TARGETS, updateSnapshots: value }), { projectRoot: ROOT, env: BASE_ENV, cli: { updateSnapshots: 'changed' } }),
+      ).toThrow(/^updateSnapshots must be one of all, changed, missing, none, got /);
+    }
+    expect(() => resolved({}, { updateSnapshots: 'everything' as never })).toThrow('--update-snapshots must be one of all, changed, missing, none, got "everything"');
+  });
+
   it('validates maxDuration as milliseconds without invalidating recordings', () => {
     expect(resolve({}).maxDuration).toBeUndefined();
     expect(resolve({ maxDuration: 900_000 }).maxDuration).toBe(900_000);

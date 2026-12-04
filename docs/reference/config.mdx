@@ -239,9 +239,11 @@ toHaveScreenshot: { maxDiffPixelRatio: 0.01 },
 | Option | Type | Default |
 | --- | --- | --- |
 | `threshold` | `number` | `0.2` |
-| `maxDiffPixels` | `number` | `0` |
-| `maxDiffPixelRatio` | `number` | `0` |
+| `maxDiffPixels` | `number` | unset |
+| `maxDiffPixelRatio` | `number` | unset |
 
+- With neither budget set, no pixel may differ. With both, the smaller one
+  applies.
 - `threshold` and `maxDiffPixelRatio` are numbers from 0 to 1.
 - `maxDiffPixels` is a whole number, 0 or more.
 - A call's `threshold` replaces the config's. A call that sets `maxDiffPixels`

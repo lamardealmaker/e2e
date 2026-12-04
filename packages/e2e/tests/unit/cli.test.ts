@@ -942,6 +942,7 @@ describe('e2e --version and --help', () => {
       '--max-failures',
       '--max-duration',
       '--repeat-each',
+      '--ignore-snapshots',
       '--no-cache',
       '--strict-cache',
       '-u',

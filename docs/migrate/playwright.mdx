@@ -53,6 +53,7 @@ A Playwright key such as `testDir`, `baseURL`, `use`, `webServer`, or
 | `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `assertionTimeout`, `actionTimeout`, `maxDuration`; the `maxDuration` clock starts with the tests, not app startup |
 | `expect.toPass` | Top-level [`toPass`](/reference/config#topass) |
 | `maxFailures`, `use.headless: false` | `--max-failures <n>` and `--headed` on the CLI |
+| `ignoreSnapshots` | the same, see [`ignoreSnapshots`](/reference/config#ignoresnapshots) |
 | `reporter`, `outputDir` | `reporters: ['list', 'junit', htmlReporter()]`, with `htmlReporter` from `@e2e-dev/html-reporter`; also `dot`, `line`, `json`, `markdown`, and `ctrf`; `output`, default `.e2e` |
 | `use.viewport`, `deviceScaleFactor`, `locale`, `timezoneId`, `colorScheme`, `reducedMotion`, `userAgent`, `testIdAttribute` | the same keys in `web({ ... })` |
 | `use.browserName`, `httpCredentials`, `extraHTTPHeaders` | `web({ browser, basicAuth, headers })`; `basicAuth` and `headers` apply to the app's origin only, [`credentialOrigins`](/reference/web#credentialorigins) adds more |
@@ -235,7 +236,7 @@ run only in a browser, so a test that uses it declares
 | --- | --- |
 | `npx playwright test tests/login.spec.ts:12` | `npx e2e run tests/login.e2e.ts:12`; a directory, a bare name, or a glob also selects |
 | `--project web`, `--list` | `--target web`, `npx e2e list` |
-| `--grep`, `--grep-invert`, `--headed`, `--retries`, `--workers`, `--config`, `--output`, `--reporter`, `--trace`, `--shard`, `--repeat-each`, `--max-failures`, `--last-failed`, `--pass-with-no-tests`, `-u` | the same; of the short flags, only `-u` |
+| `--grep`, `--grep-invert`, `--headed`, `--retries`, `--workers`, `--config`, `--output`, `--reporter`, `--trace`, `--shard`, `--repeat-each`, `--max-failures`, `--last-failed`, `--pass-with-no-tests`, `--ignore-snapshots`, `-u` | the same; of the short flags, only `-u` |
 | `npx playwright install` | `npx @e2e-dev/web install`; a run also installs a missing browser |
 
 </Accordion>
@@ -304,7 +305,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 
 | Playwright | Use today |
 | --- | --- |
-| `snapshotPathTemplate`, `ignoreSnapshots` | Screenshots sit beside the test file; a tag and `--exclude-tag` to skip visual tests |
+| `snapshotPathTemplate` | Screenshots sit beside the test file |
 | `expect.configure()` | `{ timeout }` on each call |
 | `@axe-core/playwright` | axe-core through `browser.addInitScript({ path: 'node_modules/axe-core/axe.min.js' })`, then `axe.run()` in `browser.evaluate` |
 | `expect.extend()` | An async helper that calls `expect` |

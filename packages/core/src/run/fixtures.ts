@@ -184,6 +184,7 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
             file: environment.test.file,
             titlePath: environment.test.titlePath,
             written: environment.test.writtenScreenshots,
+            ignore: environment.config.ignoreSnapshots,
             artifacts: environment.artifacts,
           }),
         }),

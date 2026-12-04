@@ -242,6 +242,9 @@ customExecutorObservation.keyboardVisible satisfies boolean | undefined;
 // @ts-expect-error Only timeout and intervals are valid in toPass config.
 ({ targets, toPass: { timeout: 200, interval: 10 } }) satisfies E2EConfig;
 ({ targets, cache: { mode: 'read-only', store: remoteStore, dir: 'shared-cache' } }) satisfies E2EConfig;
+// @ts-expect-error ignoreSnapshots is a boolean.
+({ targets, ignoreSnapshots: 'linux' }) satisfies E2EConfig;
+({ targets, ignoreSnapshots: process.platform !== 'linux' }) satisfies E2EConfig;
 // @ts-expect-error every target names the engine that drives it
 ({ targets: [{ name: 'api' }] }) satisfies E2EConfig;
 // @ts-expect-error a target's platform is its engine's; the target declares none

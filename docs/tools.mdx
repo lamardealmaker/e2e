@@ -53,8 +53,8 @@ await expect(screen.getByText('Order confirmed')).toBeVisible();
 Avoid naming a custom tool after built-in actions (`tap`, `screenshot`,
 `complete_step`, `locate`, `run_code`, `test_lines`, `start_recording`,
 `stop_recording`, or `report_finding`), because reserved names fail config
-validation. Always wrap tools with `defineTool`, and don't combine `tools`
-with a custom `executor`.
+validation. Always wrap tools with `defineTool`, and don't combine an
+agent's `tools` with a custom `executor`.
 </Note>
 
 ## Pass a tool to one call

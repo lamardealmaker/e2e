@@ -317,11 +317,11 @@ function resolveSystem(value: unknown, label: string): string | undefined {
 const NO_TOOLS: Readonly<Record<string, AgentTool>> = Object.freeze({});
 
 /**
- * Validates the built-in agent's project tools: each from `defineTool`, with
- * an execute function, under a name the agent's own tools do not hold. A
- * shadowed name would be a tool the model never sees on one engine and a
- * different one on another. `label` names what holds the tools (an agents
- * entry, or the options of one `agent.act` call) and `invalid` builds its error.
+ * Validates project tools, an agents entry's or those of one `agent.act`
+ * call: each from `defineTool`, with an execute function, under a name the
+ * agent's own tools do not hold. A shadowed built-in name would be a tool
+ * the model never sees on one engine and a different one on another.
+ * `label` names what holds the tools and `invalid` builds its error.
  */
 export function resolveTools(
   value: unknown,
@@ -337,6 +337,10 @@ export function resolveTools(
     const key = `${label}.tools.${name}`;
     if (!isDefinedTool(defined)) {
       throw invalid(`${key} was not created with defineTool; undeclared semantics are not trusted`);
+    }
+    // A toolset is a plain object by name: this key would set its prototype and the tool would never be offered.
+    if (name === '__proto__') {
+      throw invalid(`${key}: __proto__ cannot name a tool; rename it`);
     }
     if (GRAMMAR_TOOL_NAMES.has(name)) {
       throw invalid(`${key}: the ${name} tool name is reserved for the agent's own tools`);

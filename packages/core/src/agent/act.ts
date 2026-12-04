@@ -19,6 +19,7 @@
 
 import { isFileApp } from '../config/app.ts';
 import { executorRedactors } from './redaction.ts';
+import { toolOutputSinks } from './tool-output.ts';
 import type { StepTurn } from '../run/steps.ts';
 import { writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
@@ -362,6 +363,7 @@ class ActDispatch {
       actions,
     };
     executorRedactors.set(context, this.runtime.redact);
+    toolOutputSinks.set(context, (output) => this.feed.noteToolOutput(output));
     return context;
   }
 

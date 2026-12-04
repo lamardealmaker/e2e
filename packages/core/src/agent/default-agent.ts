@@ -10,7 +10,7 @@
 import { redactToolResult } from './redaction.ts';
 import type { ModelMessage, Tool, ToolExecutionOptions, ToolSet } from 'ai';
 
-import { BUILT_IN_AGENT } from './agent-brand.ts';
+import { BUILT_IN_AGENT, BUILT_IN_CAPABILITIES } from './agent-brand.ts';
 import { AgentError } from './error.ts';
 import type { ExecutorObservation, ExecutorObserveOptions, ReplayedPrefix, StepExecutor, StepExecutorContext } from './executor.ts';
 import { interactiveNodeCount } from './observation.ts';
@@ -79,8 +79,7 @@ export function createBuiltInAgent(options: BuiltInAgentOptions = {}): StepExecu
   const assertion = createAssertionLoop(options);
   return {
     ...act,
-    vision: true,
-    tools: true,
+    ...BUILT_IN_CAPABILITIES,
     runStep: (context) => (context.step.kind === 'assert' ? assertion : act).runStep(context),
   };
 }

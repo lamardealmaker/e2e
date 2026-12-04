@@ -2,7 +2,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
+import { createGrammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
+import { createToolLoopExecutor } from '@e2e-dev/core/lib/agent/tool-loop';
 import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { createProject, resultByTitle, runExisting, runProject } from '../helpers/run-project.ts';
@@ -50,6 +52,7 @@ describe('agent.act tools', () => {
   it.each([
     ['a value', '({ issued: { toJSON: () => ticket } })'],
     ['a key', "({ [ticket]: 'open' })"],
+    ['an error', "{ throw new Error('quota reached after ' + ticket); }"],
   ])('never replays %s a tool returned: the next run types its own', async (_shape, result) => {
     const model = installFakeLoopModel(({ prompt, toolResults }) => {
       const ticket = /TICKET-[A-Z0-9]+/u.exec(toolResults.join(' '))?.[0];
@@ -76,9 +79,66 @@ describe('agent.act tools', () => {
       const second = await runExisting(project, options);
       expect(second.exitCode).toBe(0);
       const step = resultByTitle(second, 'types the ticket a tool issued').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
-      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap' });
+      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', derived: 'tool-output' });
     } finally { project.cleanup(); }
   }, 120_000);
+
+  it('never replays a value from a tool an executor added to its own loop', async () => {
+    let issued = 0;
+    const executor = createToolLoopExecutor({
+      name: 'with-tickets',
+      system: 'Type the next ticket.',
+      buildPrompt: (ctx) => ctx.step.instruction,
+      tools: (ctx, { guard }) => ({
+        ...createGrammarTools(ctx, { guard }),
+        next_ticket: { description: 'Issues a ticket.', inputSchema: z.object({}), execute: async () => `TICKET-${String(Date.now())}${String((issued += 1))}` },
+      }),
+    });
+    const model = installFakeLoopModel(({ toolResults, lastToolResult }) => {
+      const ticket = /TICKET-\d+/u.exec(toolResults.join(' '))?.[0];
+      if (ticket === undefined) return [{ toolName: 'next_ticket', input: {} }];
+      if (toolResults.length === 1) return [{ toolName: 'observe', input: {} }];
+      if (toolResults.length === 2) return [{ toolName: 'type', input: { target: nodeIdFor(lastToolResult, /textbox "Focus target"/), value: ticket } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'typed the ticket' } }];
+    });
+    const project = createProject({ 'tests/raw.e2e.ts': `
+      import { test, expect } from 'e2e';
+      test('types the ticket a loop tool issued', async ({ app, agent, screen }) => {
+        await app.open();
+        await agent.act('type the next ticket into the focus target field');
+        await expect(screen.getByLabel('Focus target')).toHaveValue(/^TICKET-\\d+$/);
+      });
+    ` });
+    const options = { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'read-write' as const, agents: { default: { executor, model } } } };
+    try {
+      expect((await runExisting(project, options)).exitCode).toBe(0);
+      const second = await runExisting(project, options);
+      expect(second.exitCode).toBe(0);
+      expect(issued).toBe(2);
+      const step = resultByTitle(second, 'types the ticket a loop tool issued').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
+      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', derived: 'tool-output' });
+    } finally { project.cleanup(); }
+  }, 120_000);
+
+  it('hands the tools to a custom executor that declares tools: true', async () => {
+    const taking: StepExecutor = {
+      name: 'takes-tools',
+      tools: true,
+      runStep: async (ctx) => ({ status: 'passed', summary: `got ${Object.keys(ctx.step.tools ?? {}).join(',')}` }),
+    };
+    const { project, outcome } = await runProject({ 'tests/taking.e2e.ts': `
+      import { test, expect } from 'e2e';
+      ${TOOLS_SOURCE}
+      test('custom executor takes tools', async ({ agent }) => {
+        const result = await agent.act('go', { tools: { lookup: text('x'), skipped: undefined } });
+        expect(result.summary).toBe('got lookup');
+      });
+    ` }, { appUrl: app.url, config: { cache: 'off', agents: { default: { executor: taking } } } });
+    try {
+      expect(resultByTitle(outcome, 'custom executor takes tools').attempts[0]?.error).toBeUndefined();
+      expect(outcome.exitCode).toBe(0);
+    } finally { project.cleanup(); }
+  });
 
   it('refuses a tool defineTool did not make, and an executor that takes none', async () => {
     const own: StepExecutor = { name: 'own-tools', runStep: async () => ({ status: 'passed', summary: 'done' }) };
@@ -87,6 +147,9 @@ describe('agent.act tools', () => {
       ${TOOLS_SOURCE}
       test('bare tool', async ({ agent }) => {
         await agent.act('go', { tools: { bare: { execute: async () => 'x' } as never } });
+      });
+      test('proto name', async ({ agent }) => {
+        await agent.act('go', { tools: { ['__proto__']: text('x') } });
       });
       test('reserved name', async ({ agent }) => {
         await agent.act('go', { tools: { tap: text('x') } });
@@ -101,6 +164,7 @@ describe('agent.act tools', () => {
         code: 'INVALID_ARGUMENT',
         message: 'agent.act options.tools.bare was not created with defineTool; undeclared semantics are not trusted',
       });
+      expect(error('proto name')).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('__proto__') });
       expect(error('reserved name')).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('options.tools.tap: the tap tool name is reserved') });
       expect(error('custom executor')).toMatchObject({
         code: 'UNSUPPORTED_CAPABILITY',

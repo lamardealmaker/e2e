@@ -244,9 +244,13 @@ Some actions can't be replayed safely and are marked as a `gap`, so the live
 agent handles them instead:
 
 - calling a mutating [project tool](/tools),
-- typing a value the agent read off the screen or got from a
-  [project tool](/tools) (like a freshly generated one-time code or token),
-  worked out from the current date, or read from a screenshot.
+- typing a value the agent read off the screen (like a freshly generated
+  one-time code or token), worked out from the current date, or read from
+  a screenshot,
+- typing a value a [tool](/tools) returned or failed with in that step.
+  After a step's tools return more than 1,024 values, or a single string
+  over 16 KB, every typed value the instruction and `params` don't spell
+  out is a gap.
 
 Values passed in the instruction or `params` (as well as values composed by
 the agent) replay normally. In a one-time-code field, or the focused field

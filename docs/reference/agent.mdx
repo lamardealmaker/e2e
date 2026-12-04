@@ -627,7 +627,7 @@ export type ReplayHandOffReason =
   | 'action-failed'
   | 'action-uncertain'
   | 'end-mismatch';
-export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'date';
+export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'tool-output' | 'date';
 
 export type AgentParams = Readonly<Record<string, AgentParam>>;
 
@@ -645,7 +645,7 @@ export type AgentParam =
 | --- | --- |
 | `mode` | `self-finalized`: the full trace replayed and the step passed with zero model calls. `agent-concluded`: a replayed prefix handed the step to the executor. `missed`: the executor ran the step from the top, or under [`cache.strict`](/reference/config#strict) the step failed without reaching the executor. |
 | `reason` | The miss or hand-off reason, absent on `self-finalized`. Each one is explained under [Why a step was not replayed](/cache#why-a-step-was-not-replayed). |
-| `derived` | On a `gap` at a typed value, the rule that made the value this run's data and not the flow's. Absent for a gap at a project tool. |
+| `derived` | On a `gap` at a typed value, the rule that made the value this run's data and not the flow's; `tool-output` when a tool returned it. Absent for a gap at a mutating project tool. |
 | `notRecorded` | Why a passing step that ran live was not recorded. `param-collision`: a `unique()` value equals, is spelled inside, or is the encoded form of another param's value. |
 | `entry` | The step's cache key, which names its entry file (`<cache.dir>/<entry>.json` in the file store). |
 | `detail` | The recorded action the replay stopped at and what went wrong there, or the screen the recording started on against the one the step did. |

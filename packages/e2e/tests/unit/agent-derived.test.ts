@@ -24,6 +24,22 @@ describe('derivedReason', () => {
     expect(derivedReason('Jane Merchant', 'fill in the form with plausible details', undefined, { pixels: false })).toBeUndefined();
   });
 
+  it('names the tool rule for a value a tool returned, after the screen rules and before the date rule', () => {
+    const toolOutput = ['TK-4972', 'Issued 2026-09-03 for Jane'];
+    expect(derivedReason('TK-4972', 'enter the next ticket', undefined, { toolOutput })).toBe('tool-output');
+    expect(derivedReason('2026-09-03', 'enter the issue date', undefined, { toolOutput })).toBe('tool-output');
+    expect(derivedReason('TK-4972', 'enter the next ticket', undefined, { shown: ['TK-4972'], toolOutput })).toBe('whole-node');
+    expect(derivedReason('TK-4972', 'enter ticket TK-4972', undefined, { toolOutput })).toBeUndefined();
+    expect(derivedReason('Jane', 'fill in a name', undefined, { toolOutput })).toBeUndefined();
+    expect(derivedJoinReason('TK-4972', 'enter the next ticket', undefined, [], toolOutput)).toBe('tool-output');
+    expect(derivedJoinReason('TK-4972', 'enter the next ticket', undefined, [])).toBeUndefined();
+  });
+
+  it('names the tool rule for any non-literal value once the tool results were too large to keep whole', () => {
+    expect(derivedReason('Jane Merchant', 'fill in the form', undefined, { toolOutputTruncated: true })).toBe('tool-output');
+    expect(derivedReason('Jane Merchant', 'fill in "Jane Merchant"', undefined, { toolOutputTruncated: true })).toBeUndefined();
+  });
+
   it('names the date rule for a date or time the model reckoned', () => {
     expect(derivedReason('2026-09-03', 'Set the date to today', { note: 'Q3' })).toBe('date');
     expect(derivedReason('12/31/2026', 'pick the last day', undefined)).toBe('date');

@@ -12,6 +12,8 @@
  */
 
 import { executorRedactors, redactToolResult } from './redaction.ts';
+import { GRAMMAR_TOOL_NAMES } from './action-names.ts';
+import { toolOutputSinks } from './tool-output.ts';
 import { processSecrets, redactProviderKeys } from '../run/secrecy.ts';
 import type { StepTurn } from '../run/steps.ts';
 import type { AssistantModelMessage, ModelMessage, StepResult, Tool, ToolCallPart, ToolExecutionOptions, ToolSet } from 'ai';
@@ -487,6 +489,8 @@ class LoopRun {
             this.ranCalls.set(options.toolCallId, Promise.resolve('failed'));
             throw error;
           }
+          // A grammar tool answers with the screen, which the step already keeps; any other tool's result is its own evidence.
+          if (!GRAMMAR_TOOL_NAMES.has(name)) this.noteToolOutput(result);
           const tracked = trackOutcome(name, result);
           this.ranCalls.set(options.toolCallId, tracked.problem);
           return tracked.result;
@@ -494,6 +498,14 @@ class LoopRun {
       } as ToolSet[string];
     }
     return recorded;
+  }
+
+  /** Hands what a tool returned to the step's tool evidence, so the trace cache never replays a value typed from it. */
+  private noteToolOutput(result: unknown): void {
+    const sink = toolOutputSinks.get(this.context);
+    if (sink === undefined || isAsyncIterable(result)) return;
+    if (isPromiseLike(result)) void Promise.resolve(result).then(sink, () => undefined);
+    else sink(result);
   }
 
   /** The calls the model sent before `toolCallId` in the current turn's reply; none when the id is not in it. */

@@ -17,6 +17,7 @@ import { checkObservedLocation } from '../internal/urls.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import { describeTarget } from './actions.ts';
+import type { StepEvidence } from './derived.ts';
 import { AgentError } from './error.ts';
 import type { ExecutorObservation, ExecutorObserveOptions, ExecutorReadOptions, ExecutorReadResult, ExecutorTarget } from './executor.ts';
 import type { AgentContext } from './invocation.ts';
@@ -39,6 +40,7 @@ import type { OperationQueue } from './operation-queue.ts';
 import { instrumentPhase, recordPolicyEvent, retryingObserve } from './phases.ts';
 import { HELD_STILL_MS, type SettleMode } from './settle-policy.ts';
 import type { StepAccounting } from './step-accounting.ts';
+import { toolOutputTexts } from './tool-output.ts';
 
 /**
  * Observations kept for resolving an id the newest one no longer carries.
@@ -55,33 +57,13 @@ const MAX_RECENT_OBSERVATIONS = 8;
  */
 const MAX_SHOWN_TEXTS = 4_096;
 
-/** Strings of one tool result kept as shown text, so a long list cannot push the step's screens out of the cap above. */
-const MAX_TOOL_OUTPUT_TEXTS = 512;
 
 /**
- * The strings and numbers a tool result holds as the model reads it, as
- * text: walked by `JSON.stringify`, so a `toJSON` (a URL, a Date) is
- * followed and nothing JSON drops is listed. A key with a digit in it is
- * listed too: a result keyed by id shows the id as a key, while a key like
- * `name` is the tool's wording and would only make the word unreplayable.
+ * Strings the tools of a step returned, kept apart from the screens' so
+ * neither pushes the other out. Past this many the step's tool evidence is
+ * incomplete, and every typed value that is not literal counts as derived.
  */
-function leafTexts(value: unknown): string[] {
-  const texts: string[] = [];
-  try {
-    // A function, for `this`: the holder tells an object's key from an array's index.
-    JSON.stringify(value, function (this: unknown, key: string, entry: unknown) {
-      if (texts.length < MAX_TOOL_OUTPUT_TEXTS) {
-        if (/\p{N}/u.test(key) && !Array.isArray(this)) texts.push(key);
-        if (typeof entry === 'string' && entry !== '') texts.push(entry);
-        else if (typeof entry === 'number' && Number.isFinite(entry)) texts.push(String(entry));
-      }
-      return entry;
-    });
-  } catch {
-    // A result JSON cannot hold (a cycle, a BigInt): the leaves before it stand.
-  }
-  return texts;
-}
+const MAX_TOOL_OUTPUT_TEXTS = 1_024;
 
 /** A target resolved to a node of the observation it was found in. */
 export interface Resolved {
@@ -114,6 +96,10 @@ export class ObservationFeed {
   private semanticHistory = true;
   /** What the step's screens have shown, one string per node, oldest first; see MAX_SHOWN_TEXTS. */
   private readonly shown = new Set<string>();
+  /** What the step's tools returned; see MAX_TOOL_OUTPUT_TEXTS. */
+  private readonly toolTexts = new Set<string>();
+  /** True once `toolTexts` is known to miss part of what a tool returned. */
+  private toolTextsCut = false;
   /** The newest observations of the step, oldest first; see MAX_RECENT_OBSERVATIONS. */
   private readonly recent: SemanticAgentObservation[] = [];
   /**
@@ -157,6 +143,16 @@ export class ObservationFeed {
   /** What the step's screens have shown so far, one string per node; what a typed value is checked against. */
   shownText(): ReadonlySet<string> {
     return this.shown;
+  }
+
+  /** What a typed value is judged against (`derived.ts`): the step's screens, its tools' results, and whether pixels were shown. */
+  evidence(): Pick<StepEvidence, 'shown' | 'pixels' | 'toolOutput' | 'toolOutputTruncated'> {
+    return { shown: this.shown, pixels: this.pixelsSent, toolOutput: this.toolTexts, toolOutputTruncated: this.toolTextsCut };
+  }
+
+  /** What the step's tools have returned so far, one string per value. */
+  toolOutputText(): ReadonlySet<string> {
+    return this.toolTexts;
   }
 
   /** True once a screenshot went to the model in this step; text drawn in it is not in `shownText`. */
@@ -475,24 +471,21 @@ export class ObservationFeed {
         if (text !== undefined && text !== '') this.shown.add(text);
       }
     }
-    this.trimShown();
-  }
-
-  /**
-   * Remembers what a project tool returned as shown text: a value the model
-   * read off a tool result is this run's data as much as one read off a
-   * node, so typing it must not replay.
-   */
-  noteToolOutput(output: unknown): void {
-    for (const text of leafTexts(output)) this.shown.add(text);
-    this.trimShown();
-  }
-
-  private trimShown(): void {
     for (const oldest of this.shown) {
       if (this.shown.size <= MAX_SHOWN_TEXTS) break;
       this.shown.delete(oldest);
     }
+  }
+
+  /**
+   * Remembers what a tool returned to the model, or the message it failed
+   * with: a value read off a tool result is this run's data as much as one
+   * read off a node, so typing it must not replay.
+   */
+  noteToolOutput(output: unknown): void {
+    const { texts, truncated } = toolOutputTexts(output, MAX_TOOL_OUTPUT_TEXTS - this.toolTexts.size);
+    for (const text of texts) this.toolTexts.add(text);
+    if (truncated) this.toolTextsCut = true;
   }
 
   /** One raw observation capture: retried at the engine, then redacted and bounded. */

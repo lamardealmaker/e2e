@@ -183,15 +183,16 @@ describe('--since-last-run', () => {
     expect(calls).toEqual([]);
   });
 
-  it('settles no test on a run that ignores the screenshots, so the next run compares them', async () => {
+  it('keeps the passes of a run that ignores the screenshots apart from those of a run that compares them', async () => {
     const project = fixture();
-    const ignored = await run(project, {}, { ignoreSnapshots: true });
-    expect(ignored.outcome.exitCode).toBe(0);
-    expect(executed(ignored.report)).toEqual(['alpha', 'beta', 'gamma']);
-    expect(existsSync(path.join(project.dir, '.e2e', 'since-last-run.json'))).toBe(false);
+    const ignoring = { ignoreSnapshots: true };
+    expect(executed((await run(project, {}, ignoring)).report)).toEqual(['alpha', 'beta', 'gamma']);
+    expect(executed((await run(project, {}, ignoring)).report)).toEqual([]);
 
-    expect(executed((await run(project)).report)).toEqual(['alpha', 'beta', 'gamma']);
-    expect(executed((await run(project, {}, { ignoreSnapshots: true })).report)).toEqual([]);
+    const compared = await run(project);
+    expect(compared.notices).toEqual([expect.stringContaining("the last run's record is of another config")]);
+    expect(executed(compared.report)).toEqual(['alpha', 'beta', 'gamma']);
+    expect(executed((await run(project)).report)).toEqual([]);
   });
 
   it('runs a test that did not pass again, alone while nothing changes, until it passes', async () => {

@@ -865,9 +865,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     // run. From the final report, so a write that just failed counts.
     if (loaded.config !== undefined) {
       const failedSkips = loaded.config.failOnSkippedFailure ? failedSkipIds(results, serialGroups) : new Set<string>();
-      // A pass with the screenshots ignored compared none of them, so it settles no test for the next run.
-      const measured = loaded.config.ignoreSnapshots ? undefined : sinceLastRun;
-      await recordSinceLastRun(outputLayout(loaded.config.output).sinceLastRun, measured, report, rerunCollection.testIds, { pairs: selectedPairs, failedSkips });
+      await recordSinceLastRun(outputLayout(loaded.config.output).sinceLastRun, sinceLastRun, report, rerunCollection.testIds, { pairs: selectedPairs, failedSkips });
     }
     // Read back from the report rather than recomputed: the report derives
     // `blocked` from the results, and the outcome and the event must agree

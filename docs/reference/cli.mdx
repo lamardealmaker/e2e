@@ -888,7 +888,9 @@ a fresh checkout, as in CI, there is no record and every test runs.
   or a report that can't be written, takes every test it selected out of the
   record, with or without the flag. A run that `--max-duration` stops keeps
   the tests that passed before it. A run without the flag adds nothing to the record, and takes
-  out the tests it saw fail or did not reach.
+  out the tests it saw fail or did not reach. A run with
+  [`ignoreSnapshots`](/reference/config#ignoresnapshots) on keeps a record
+  of its own, so its passes leave out no test of a run that compares.
 - A test the run does not select, as under `--grep`, a positional,
   `--target`, or `--last-failed`, keeps its tree, so a later run still runs
   it once a file has changed since.

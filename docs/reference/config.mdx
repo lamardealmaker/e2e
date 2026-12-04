@@ -381,8 +381,8 @@ ignoreSnapshots: process.platform !== 'linux', // default: false
 - `--ignore-snapshots` turns it on for one run. No flag turns it off.
 - The replay cache counts it as a pass: an `agent.act` recording it follows
   is kept as checked.
-- [`--since-last-run`](/reference/cli#since-last-run) records no pass
-  from a run with it on, so the next run without it runs those tests.
+- [`--since-last-run`](/reference/cli#since-last-run) keeps the passes of a
+  run with it on apart, so the next run without it runs those tests.
 
 ### targets
 

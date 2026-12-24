@@ -1,5 +1,22 @@
 # @e2e-dev/e2b
 
+## 0.1.0
+
+### Minor Changes
+
+- **Breaking:** Require `@e2e-dev/mobile` 0.14.0 or newer. ([#2907](https://github.com/e2e-inc/e2e/pull/2907))
+  
+  BrowserStack and Limrun now load their providers from `@agent-device/browserstack` and `@agent-device/limrun`.
+  
+  #### Migration
+  
+  Update the mobile engine alongside your provider.
+  
+  ```diff
+  - "@e2e-dev/mobile": "^0.13.1"
+  + "@e2e-dev/mobile": "^0.14.0"
+  ```
+
 ## 0.0.5
 
 ### Patch Changes

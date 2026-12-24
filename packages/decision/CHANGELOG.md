@@ -1,5 +1,38 @@
 # @e2e-dev/decision
 
+## 0.3.5
+
+### Patch Changes
+
+- Speed up screenshot comparison (2.3-4.8x) and shrink native bindings (14-28 MB to 0.8-1.6 MB) by switching to `@swc/anyfiles-image`. ([#2653](https://github.com/e2e-inc/e2e/pull/2653))
+
+- Speed up screenshot resize (~30%) and stop full-page screenshot encoding from blocking the worker event loop (~3 ms vs ~240 ms). ([#2653](https://github.com/e2e-inc/e2e/pull/2653))
+
+- Let `decisionExecutor()` use fresh `agent.act` inputs by reference so the runner can replay field fills with each run's value. ([#3654](https://github.com/e2e-inc/e2e/pull/3654))
+
+- Let `decisionFilter` judge diffs up to 450 kB when you enable Jev's long context. ([#3393](https://github.com/e2e-inc/e2e/pull/3393))
+  
+  ```ts
+  decisionFilter({
+    model: typeSafeAi.decisionModel('jev-latest'),
+    providerOptions: { typesafe: { longContext: true } },
+  });
+  ```
+  
+  See [Test filters](https://e2e.com/docs/filters).
+
+- Allow `decisionExecutor` to record a step for replay when one visible text proves it completed: a status, alert, or log message, a heading, or short text on an element with a test ID. ([#3477](https://github.com/e2e-inc/e2e/pull/3477))
+  
+  When a replay finishes without confirming its result, the decision model judges the current screen without repeating any action.
+
+- Fix `decisionExecutor` telling the model that the last replayed action changed the page on the first decision after a cache handoff, when it had no earlier screen to compare. ([#3481](https://github.com/e2e-inc/e2e/pull/3481))
+
+- Fix `decisionFilter` skipping tests when a change touches a setup file listed in `sessions` rather than `session`. ([#2689](https://github.com/e2e-inc/e2e/pull/2689))
+
+- Fix `agent.assert(..., { vision: 'only' })` on the decision executor judging the semantic tree when pixels were withheld. It now fails with `POLICY_DENIED`, as the built-in agent does, and no longer sends the page location with the screenshot. ([#3140](https://github.com/e2e-inc/e2e/pull/3140))
+
+- Defer loading `ai`, `zod`, and `@swc/anyfiles-image` until decision functions run, speeding up CLI commands and config loading. ([#3427](https://github.com/e2e-inc/e2e/pull/3427))
+
 ## 0.3.4
 
 ### Patch Changes
